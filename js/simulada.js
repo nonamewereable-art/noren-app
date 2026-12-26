@@ -1,0 +1,265 @@
+// Pulsera simulada: se comporta como una WHOOP 5.0 vista desde Web Bluetooth, con datos
+// INVENTADOS. Sirve para probar la app completa (conexión, bajada de historial, resumen)
+// sin tocar una pulsera real ni los datos de nadie.
+//
+// Se usa en las pruebas (pruebas/prueba-directo.html) y en el modo demostración (?demo=1).
+
+import * as w from './whoop5.js';
+
+const ORIGEN = 1_700_000_000;        // de aquí se cuentan las «páginas» de la memoria
+const PAGINAS = 131072;
+const NOMBRE = 'Pulsera simulada';
+
+/** Número entre 0 y 1 que depende solo de `n`: mismo segundo, mismo dato. */
+function azar(n) {
+  let x = Math.imul((n | 0) ^ 0x9E3779B9, 0x85EBCA6B);
+  x ^= x >>> 13; x = Math.imul(x, 0xC2B2AE35); x ^= x >>> 16;
+  return (x >>> 0) / 4294967296;
+}
+
+/** Qué mediría la pulsera en el segundo `t` (Unix). null = no la traía puesta. */
+export function fisiologia(t) {
+  const d = new Date(t * 1000);
+  const hora = d.getHours() + d.getMinutes() / 60 + d.getSeconds() / 3600;
+  const dia = Math.floor((t - d.getTimezoneOffset() * 60) / 86400);
+  const noche = hora >= 12 ? dia : dia - 1;
+  const ruido = azar(t) - 0.5;
+
+  if (hora >= 7.84 && hora < 8.08) return null;                         // regadera: sin pulsera
+
+  const seDuerme = 23.25 + azar(noche * 7) * 1.0;                       // entre 23:15 y 00:15
+  const despierta = 6.5 + azar(noche * 13) * 1.25;                      // entre 06:30 y 07:45
+  const enCama = hora >= 12 ? hora >= seDuerme : (hora + 24 >= seDuerme && hora < despierta);
+  const desvelo = noche % 2 === 1 && hora >= 3.1 && hora < 3.2;         // unos minutos despierto
+  if (enCama && !desvelo) {
+    const pulso = Math.round(52 + (azar(noche * 31) - 0.5) * 6 + 4 * Math.sin(t / 2400) + ruido * 2);
+    const amplitud = 25 + azar(noche * 17) * 35;                        // respiración: sube y baja el intervalo
+    const rr = Math.round(60000 / pulso + amplitud * Math.sin((2 * Math.PI * t) / 4) + ruido * 12);
+    return { pulso, rr: [rr], movimiento: 0.002 + Math.abs(ruido) * 0.004, pasos: 0, actividad: 0,
+      temp: 33.4 + (azar(noche * 5) - 0.5) * 0.6 + 0.3 * Math.sin(t / 5000), estado: 2 };
+  }
+
+  const entrena = dia % 2 === 0 && hora >= 18 && hora < 18.75;
+  const camina = !entrena && !enCama && azar(Math.floor(t / 600) * 3 + 1) < 0.15;
+  let pulso, movimiento, pasos = 0, actividad = 0;
+  if (entrena) {
+    const avance = Math.min(1, (hora - 18) / 0.12);
+    pulso = Math.round(95 + 55 * avance + 8 * Math.sin(t / 120) + ruido * 4);
+    movimiento = 0.8 + ruido * 0.2; pasos = 3; actividad = 2;
+  } else if (camina) {
+    pulso = Math.round(96 + 6 * Math.sin(t / 200) + ruido * 4);
+    movimiento = 0.25 + ruido * 0.1; pasos = azar(t * 3) < 0.9 ? 2 : 1; actividad = 1;
+  } else {
+    pulso = Math.round(66 + 6 * Math.sin(t / 1800) + ruido * 4);
+    movimiento = 0.02 + Math.abs(ruido) * 0.02;
+  }
+  const rr = [];
+  if (!actividad || azar(t * 5) < 0.5) {                                // en movimiento la señal falla a ratos
+    rr.push(Math.round(60000 / pulso + 15 * Math.sin((2 * Math.PI * t) / 4) + ruido * 10));
+    if (pulso >= 110) rr.push(Math.round(60000 / pulso + ruido * 8));
+  }
+  return { pulso, rr, movimiento, pasos, actividad, temp: 31.2 + 0.5 * Math.sin(t / 3000), estado: desvelo ? 0 : (actividad ? 0 : 0) };
+}
+
+function respuesta(secuencia, comando, origen, resultado, carga = new Uint8Array(0)) {
+  const cuerpo = new Uint8Array(5 + carga.length);
+  cuerpo.set([w.T_RESPUESTA, secuencia, comando, origen, resultado]);
+  cuerpo.set(carga, 5);
+  return w.armarTrama(cuerpo, false);
+}
+
+function tramaRegistro(t, f, pasos) {
+  const cuerpo = new Uint8Array(112);
+  const v = new DataView(cuerpo.buffer);
+  cuerpo[0] = w.T_HISTORIAL; cuerpo[1] = w.DISPOSICION_SEGUNDO;
+  v.setUint32(7, t, true);
+  cuerpo[14] = f.pulso; cuerpo[15] = f.rr.length;
+  f.rr.forEach((ms, k) => v.setUint16(16 + 2 * k, ms, true));
+  v.setFloat32(33, f.movimiento, true);
+  v.setUint16(49, pasos & 0xFFFF, true);
+  cuerpo[55] = f.actividad;
+  v.setUint16(65, Math.round(f.temp * 100), true);
+  cuerpo[73] = f.estado << 4;
+  return w.armarTrama(cuerpo, false);
+}
+
+function tramaMeta(clase, reloj, cuenta = 0, pagina = 0) {
+  const cuerpo = new Uint8Array(21);
+  const v = new DataView(cuerpo.buffer);
+  cuerpo[0] = w.T_META; cuerpo[2] = clase;
+  v.setUint32(3, reloj, true);
+  v.setUint32(9, cuenta, true);
+  v.setUint32(13, pagina, true);
+  v.setUint32(17, 16, true);
+  return w.armarTrama(cuerpo, false);
+}
+
+class Caracteristica extends EventTarget {
+  constructor(alEscribir = null, leer = null) { super(); this.alEscribir = alEscribir; this.leer = leer; this.value = null; this.avisa = false; }
+  async startNotifications() { this.avisa = true; return this; }
+  async stopNotifications() { this.avisa = false; return this; }
+  async readValue() { this.value = new DataView(this.leer().buffer); return this.value; }
+  async writeValueWithResponse(datos) { await null; this.alEscribir(new Uint8Array(datos.buffer ? datos.buffer.slice(datos.byteOffset, datos.byteOffset + datos.byteLength) : datos)); }
+  notificar(bytes) {
+    if (!this.avisa) return;
+    this.value = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    this.dispatchEvent(new Event('characteristicvaluechanged'));
+  }
+}
+
+/**
+ * Lo que una página recibiría de `navigator.bluetooth`. Opciones:
+ *   dias: cuántos días de historial trae guardados la primera vez.
+ *   porTramo: segundos por tramo (la pulsera real manda cerca de 60).
+ *   pedazo: bytes por notificación (parte las tramas, como hace Bluetooth).
+ *   recordar: guarda en este navegador hasta dónde se bajó, para no repetir al recargar.
+ *   retener: acepta el pedido de historial pero no entrega nada (firmware con candado).
+ *   cortarEn: se desconecta sola tras mandar ese número de tramos (para probar caídas).
+ *   ahora: reloj de la simulación (segundos Unix); por defecto, el real.
+ */
+export class BluetoothSimulado {
+  constructor({ dias = 3, porTramo = 60, pedazo = 100, recordar = null, retener = false, cortarEn = 0, ahora = () => Math.floor(Date.now() / 1000) } = {}) {
+    Object.assign(this, { porTramo, pedazo, recordar, retener, cortarEn, ahora });
+    const guardado = recordar ? JSON.parse(localStorage.getItem(recordar) || 'null') : null;
+    this.recorte = guardado ? guardado.recorte : ahora() - dias * 86400;   // primer segundo aún no entregado
+    this.pasos = guardado ? guardado.pasos : 0;
+    this.enviados = 0;
+    this.confirmados = 0;
+    this.repetidos = 0;
+    this.espera = null;            // tramo mandado y aún sin confirmar
+    this.reloj = 0;
+    this.latido = 0;
+    this._armarAparato();
+  }
+
+  /** Características nuevas en cada conexión, como pasa con una pulsera de verdad. */
+  _armarServicios() {
+    const c = {
+      pulso: new Caracteristica(),
+      bateria: new Caracteristica(null, () => Uint8Array.of(77)),
+      comando: new Caracteristica((trama) => this._alComando(trama)),
+      respuesta: new Caracteristica(), evento: new Caracteristica(), datos: new Caracteristica(),
+    };
+    this.c = c;
+    const cadena = (s) => new Caracteristica(null, () => new TextEncoder().encode(s));
+    this.servicios = {
+      [w.S_PULSO]: { [w.C_PULSO]: c.pulso },
+      [w.S_BATERIA]: { [w.C_BATERIA]: c.bateria },
+      [w.S_FICHA]: {
+        [w.C_FABRICANTE]: cadena('NOREN (simulada)'), [w.C_MODELO]: cadena('S1'),
+        [w.C_FIRMWARE]: cadena('0.0.1'), [w.C_HARDWARE]: cadena('demo'),
+      },
+      [w.SERVICIO]: { [w.C_COMANDO]: c.comando, [w.C_RESPUESTA]: c.respuesta, [w.C_EVENTO]: c.evento, [w.C_DATOS]: c.datos },
+    };
+  }
+
+  _armarAparato() {
+    this._armarServicios();
+    const aparato = new EventTarget();
+    aparato.name = NOMBRE;
+    aparato.gatt = {
+      connected: false,
+      connect: async () => {
+        if (!aparato.gatt.connected) this._armarServicios();
+        aparato.gatt.connected = true;
+        clearInterval(this.latido);
+        this.latido = setInterval(() => this._latir(), 1000);
+        return aparato.gatt;
+      },
+      disconnect: () => {
+        if (!aparato.gatt.connected) return;
+        aparato.gatt.connected = false;
+        clearInterval(this.latido); clearTimeout(this.reloj);
+        this.espera = null;
+        for (const x of Object.values(this.c)) x.avisa = false;
+        aparato.dispatchEvent(new Event('gattserverdisconnected'));
+      },
+      getPrimaryService: async (nombre) => {
+        const s = this.servicios[nombre];
+        if (!s) throw new Error('No Services matching UUID');
+        return { getCharacteristic: async (n) => { if (!s[n]) throw new Error('No Characteristics matching UUID'); return s[n]; } };
+      },
+    };
+    this.aparato = aparato;
+  }
+
+  async requestDevice() { return this.aparato; }
+
+  _latir() {
+    const f = fisiologia(this.ahora());
+    if (!f) return;                                                    // sin puesta no manda pulso
+    const b = new Uint8Array(2 + 2 * f.rr.length);
+    b[0] = 0x10; b[1] = f.pulso;
+    f.rr.forEach((ms, k) => new DataView(b.buffer).setUint16(2 + 2 * k, ms, true));
+    this.c.pulso.notificar(b);
+  }
+
+  _mandar(caracteristica, trama) {
+    for (let i = 0; i < trama.length; i += this.pedazo) caracteristica.notificar(trama.slice(i, i + this.pedazo));
+  }
+
+  _pagina(t) { return Math.floor((t - ORIGEN) / this.porTramo) % PAGINAS; }
+
+  _alComando(trama) {
+    if (trama[8] !== w.T_COMANDO) return;
+    const secuencia = trama[9], comando = trama[10];
+    const responder = (resultado, carga) => this._mandar(this.c.respuesta, respuesta(secuencia, comando, secuencia, resultado, carga));
+    if (comando === w.SALUDO) {
+      const carga = new Uint8Array(107);
+      const v = new DataView(carga.buffer);
+      v.setUint32(1, 770, true); v.setUint32(6, this.ahora(), true);
+      carga[91] = 0; carga[92] = 0; carga[93] = 1; v.setUint32(94, 0, true);
+      responder(w.EXITO, carga);
+    } else if (comando === w.RANGO) {
+      const carga = new Uint8Array(65);
+      const v = new DataView(carga.buffer);
+      v.setUint32(5, this._pagina(this.recorte), true); v.setUint32(9, this._pagina(this.ahora()), true);
+      v.setUint32(13, this._pagina(this.recorte), true); v.setUint32(17, 16, true); v.setUint32(21, PAGINAS, true);
+      v.setUint32(41, this.recorte, true); v.setUint32(57, this.ahora(), true);
+      responder(w.EXITO, carga);
+    } else if (comando === w.PEDIR_HISTORIAL) {
+      responder(w.EXITO);
+      if (!this.retener) { this._mandar(this.c.datos, tramaMeta(w.META_INICIO, this.recorte)); this._siguienteTramo(); }
+    } else if (comando === w.ABORTAR_HISTORIAL) {
+      clearTimeout(this.reloj); this.espera = null;
+      responder(w.EXITO);
+    } else if (comando === 23) {                                       // confirmación de un tramo
+      const ficha = trama.slice(12, 20);
+      if (this.espera && ficha.every((x, i) => x === this.espera.ficha[i])) {
+        clearTimeout(this.reloj);
+        this.recorte = this.espera.hasta; this.pasos = this.espera.pasos;
+        this.confirmados++;
+        this.espera = null;
+        if (this.recordar) localStorage.setItem(this.recordar, JSON.stringify({ recorte: this.recorte, pasos: this.pasos }));
+        this._siguienteTramo();
+      }
+    } else if (comando === 10) {
+      responder(w.EXITO);                                              // poner la hora: se acepta y ya
+    } else responder(w.NO_SOPORTADO);
+  }
+
+  _siguienteTramo() {
+    const desde = this.recorte;
+    const fin = this.ahora();
+    const hasta = Math.min(fin, (Math.floor((desde - ORIGEN) / this.porTramo) + 1) * this.porTramo + ORIGEN);
+    if (hasta <= desde || this._pagina(desde) === this._pagina(fin)) {   // la página en curso aún no se entrega
+      this._mandar(this.c.datos, tramaMeta(w.META_COMPLETO, fin));
+      return;
+    }
+    let pasos = this.pasos, cuenta = 0;
+    for (let t = desde; t < hasta; t++) {
+      const f = fisiologia(t);
+      if (!f) { pasos = 0; continue; }                                 // al volver a ponérsela, el contador arranca de cero
+      pasos += f.pasos;
+      this._mandar(this.c.datos, tramaRegistro(t, f, pasos));
+      cuenta++;
+    }
+    const fin_ = tramaMeta(w.META_FIN, hasta, cuenta, this._pagina(hasta));
+    this.espera = { ficha: w.fichaDeFin(fin_), hasta, pasos, trama: fin_ };
+    this._mandar(this.c.datos, fin_);
+    this.enviados++;
+    if (this.cortarEn && this.enviados === this.cortarEn) { setTimeout(() => this.aparato.gatt.disconnect(), 0); return; }
+    // Como la pulsera real: si no le confirman, repite el fin de tramo a los dos segundos.
+    this.reloj = setTimeout(() => { if (this.espera) { this.repetidos++; this._mandar(this.c.datos, this.espera.trama); } }, 2000);
+  }
+}

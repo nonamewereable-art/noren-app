@@ -1,0 +1,231 @@
+// Protocolo propio de la WHOOP 5.0 (servicio fd4b0001): tramas, comandos y registros.
+// Es la misma lógica que software/puente-ble/puente/whoop5.py, en JavaScript, para que la
+// app pueda leer la pulsera sin pasar por la computadora.
+//
+// Los hechos del protocolo vienen de tether (MIT, vmenon04) y de la documentación de noop y
+// OpenStrap; el código es nuestro. Detalle y fuentes: docs/investigacion/whoop-5-protocolo.md.
+//
+// Solo arma los comandos que hacen falta para LEER el historial: saludo, batería, reloj,
+// rango de datos, pedir historial, abortar, confirmar un tramo ya guardado y poner la hora.
+// Cualquier otro comando (recortar, borrar, reiniciar, firmware, configuración) se rechaza.
+
+export const SUFIJO = '-cce1-4033-93ce-002d5875f58a';
+export const SERVICIO = 'fd4b0001' + SUFIJO;
+export const C_COMANDO = 'fd4b0002' + SUFIJO;     // escribir
+export const C_RESPUESTA = 'fd4b0003' + SUFIJO;   // notificar: respuestas a comandos
+export const C_EVENTO = 'fd4b0004' + SUFIJO;      // notificar: eventos en vivo
+export const C_DATOS = 'fd4b0005' + SUFIJO;       // notificar: historial y demás datos
+
+// Servicios estándar de Bluetooth que también ofrece la pulsera. Se escriben con el
+// identificador largo porque Bluefy (iPhone) no entiende los nombres cortos ni los números.
+export const uuid16 = (n) => `0000${n.toString(16).padStart(4, '0')}-0000-1000-8000-00805f9b34fb`;
+export const S_PULSO = uuid16(0x180d), C_PULSO = uuid16(0x2a37);
+export const S_BATERIA = uuid16(0x180f), C_BATERIA = uuid16(0x2a19);
+export const S_FICHA = uuid16(0x180a);
+export const C_FABRICANTE = uuid16(0x2a29), C_MODELO = uuid16(0x2a24), C_FIRMWARE = uuid16(0x2a26), C_HARDWARE = uuid16(0x2a27);
+
+export const T_COMANDO = 35, T_RESPUESTA = 36, T_TIEMPO_REAL = 40, T_CRUDO = 43;
+export const T_HISTORIAL = 47, T_EVENTO = 48, T_META = 49, T_CONSOLA = 50;
+
+export const SALUDO = 145, BATERIA = 26, RELOJ = 11, RANGO = 34, PEDIR_HISTORIAL = 22, ABORTAR_HISTORIAL = 20;
+const PONER_RELOJ = 10, RESULTADO_HISTORIAL = 23;
+export const SOLO_LECTURA = new Set([SALUDO, BATERIA, RELOJ, RANGO, PEDIR_HISTORIAL, ABORTAR_HISTORIAL]);
+
+export const FALLA = 0, EXITO = 1, PENDIENTE = 2, NO_SOPORTADO = 3;
+export const META_INICIO = 1, META_FIN = 2, META_COMPLETO = 3;
+
+export const DISPOSICION_SEGUNDO = 18;      // registro de historial de uno por segundo («R18»)
+export const LARGO_REGISTRO = 124;
+export const ESTADOS = { 0: 'despierto', 1: 'quieto', 2: 'dormido', 3: 'levantado' };
+
+/** CRC16-Modbus: reflejado, polinomio 0xA001, inicio 0xFFFF. */
+export function crc16(datos, desde = 0, hasta = datos.length) {
+  let crc = 0xFFFF;
+  for (let i = desde; i < hasta; i++) {
+    crc ^= datos[i];
+    for (let k = 0; k < 8; k++) crc = crc & 1 ? (crc >>> 1) ^ 0xA001 : crc >>> 1;
+  }
+  return crc;
+}
+
+const TABLA_CRC32 = (() => {
+  const t = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1;
+    t[n] = c >>> 0;
+  }
+  return t;
+})();
+
+/** CRC32 de zlib. */
+export function crc32(datos, desde = 0, hasta = datos.length) {
+  let c = 0xFFFFFFFF;
+  for (let i = desde; i < hasta; i++) c = TABLA_CRC32[(c ^ datos[i]) & 0xFF] ^ (c >>> 8);
+  return (c ^ 0xFFFFFFFF) >>> 0;
+}
+
+export const u16 = (b, i) => b[i] | (b[i + 1] << 8);
+export const u32 = (b, i) => (b[i] | (b[i + 1] << 8) | (b[i + 2] << 16) | (b[i + 3] << 24)) >>> 0;
+
+/**
+ * Trama completa a partir de su cuerpo. `haciaPulsera` cambia los dos bytes de dirección:
+ * la app solo manda tramas hacia la pulsera; el otro sentido sirve para pruebas y para la
+ * pulsera simulada.
+ */
+export function armarTrama(cuerpo, haciaPulsera = true) {
+  const relleno = (4 - (cuerpo.length % 4)) % 4;
+  const largo = cuerpo.length + relleno;
+  const t = new Uint8Array(8 + largo + 4);
+  t[0] = 0xAA; t[1] = 0x01;
+  t[2] = (largo + 4) & 0xFF; t[3] = (largo + 4) >> 8;
+  t[4] = haciaPulsera ? 0 : 1; t[5] = haciaPulsera ? 1 : 0;
+  const c16 = crc16(t, 0, 6);
+  t[6] = c16 & 0xFF; t[7] = c16 >> 8;
+  t.set(cuerpo, 8);
+  const c32 = crc32(t, 8, 8 + largo);
+  t[8 + largo] = c32 & 0xFF; t[9 + largo] = (c32 >>> 8) & 0xFF; t[10 + largo] = (c32 >>> 16) & 0xFF; t[11 + largo] = c32 >>> 24;
+  return t;
+}
+
+function comando(secuencia, numero, argumentos) {
+  const cuerpo = new Uint8Array(3 + argumentos.length);
+  cuerpo[0] = T_COMANDO; cuerpo[1] = secuencia & 0xFF; cuerpo[2] = numero;
+  cuerpo.set(argumentos, 3);
+  return armarTrama(cuerpo);
+}
+
+/** Trama de un comando de solo lectura. */
+export function armar(secuencia, numero, argumentos = [0]) {
+  if (!SOLO_LECTURA.has(numero)) throw new Error(`comando ${numero} no permitido`);
+  return comando(secuencia, numero, argumentos);
+}
+
+/**
+ * Le dice a la pulsera que el tramo que acaba de mandar ya está guardado. `ficha` son los
+ * 8 bytes que trae el fin de tramo. Al recibirla, la pulsera suelta ese tramo y manda el
+ * siguiente: por eso se llama SOLO después de guardar.
+ */
+export function confirmarTramo(secuencia, ficha) {
+  if (ficha.length !== 8) throw new Error('la ficha de un fin de tramo mide 8 bytes');
+  return comando(secuencia, RESULTADO_HISTORIAL, [1, ...ficha]);
+}
+
+/** Pone la hora de la pulsera (segundos Unix). Sin hora válida no guarda historial. */
+export function ponerReloj(secuencia, unix) {
+  return comando(secuencia, PONER_RELOJ, [unix & 0xFF, (unix >>> 8) & 0xFF, (unix >>> 16) & 0xFF, (unix >>> 24) & 0xFF, 0, 0, 0, 0]);
+}
+
+/** Junta notificaciones en tramas completas y válidas (una trama puede venir partida). */
+export class Ensamblador {
+  constructor() {
+    this.pendiente = new Uint8Array(0);
+    this.descartados = 0;
+  }
+
+  recibir(datos) {
+    let b;
+    if (this.pendiente.length) {
+      b = new Uint8Array(this.pendiente.length + datos.length);
+      b.set(this.pendiente); b.set(datos, this.pendiente.length);
+    } else b = datos;
+    const tramas = [];
+    let p = 0;
+    for (;;) {
+      let i = -1;
+      for (let k = p; k + 1 < b.length; k++) if (b[k] === 0xAA && b[k + 1] === 0x01) { i = k; break; }
+      if (i < 0) {
+        const guardar = b.length > p && b[b.length - 1] === 0xAA ? 1 : 0;
+        this.descartados += b.length - p - guardar;
+        p = b.length - guardar;
+        break;
+      }
+      this.descartados += i - p;
+      p = i;
+      if (b.length - p < 8) break;
+      const total = u16(b, p + 2) + 8;
+      if (total < 16 || total > 4096 || (total - 12) % 4 || crc16(b, p, p + 6) !== u16(b, p + 6)) {
+        this.descartados++; p++;
+        continue;
+      }
+      if (b.length - p < total) break;
+      if (crc32(b, p + 8, p + total - 4) !== u32(b, p + total - 4)) {
+        this.descartados++; p++;
+        continue;
+      }
+      tramas.push(b.slice(p, p + total));
+      p += total;
+    }
+    this.pendiente = b.slice(p);
+    return tramas;
+  }
+}
+
+export function leerRespuesta(trama) {
+  return { secuencia: trama[9], comando: trama[10], origen: trama[11], resultado: trama[12], cuerpo: trama.subarray(13, trama.length - 4) };
+}
+
+/** Respuesta al saludo (107 bytes). El número de serie se deja fuera a propósito. */
+export function leerSaludo(cuerpo) {
+  return {
+    bateriaPct: u32(cuerpo, 1) / 10,
+    reloj: u32(cuerpo, 6),
+    firmware: `${cuerpo[91]}.${cuerpo[92]}.${cuerpo[93]}.${u32(cuerpo, 94)}`,
+  };
+}
+
+/** Respuesta al rango de datos (65 bytes): por dónde van los punteros del historial. */
+export function leerRango(cuerpo) {
+  const r = {
+    paginaLectura: u32(cuerpo, 5),
+    paginaEscritura: u32(cuerpo, 9),
+    paginaRecorte: u32(cuerpo, 13),
+    vuelta: u32(cuerpo, 17),
+    paginasTotales: u32(cuerpo, 21),
+    relojRecorte: u32(cuerpo, 41),
+    relojMasNuevo: u32(cuerpo, 57),
+  };
+  const total = r.paginasTotales || 1;
+  r.paginasPendientes = (((r.paginaEscritura - r.paginaRecorte) % total) + total) % total;
+  return r;
+}
+
+export function esRegistroSegundo(trama) {
+  return trama[8] === T_HISTORIAL && trama[9] === DISPOSICION_SEGUNDO && trama.length >= LARGO_REGISTRO;
+}
+
+const vistaFlotante = new DataView(new ArrayBuffer(4));
+
+/** Registro de historial de un segundo (disposición 18, 124 bytes). */
+export function leerRegistro(trama) {
+  const n = Math.min(trama[23], 4);
+  const rr = [];
+  for (let k = 0; k < n; k++) { const v = u16(trama, 24 + 2 * k); if (v) rr.push(v); }
+  for (let k = 0; k < 4; k++) vistaFlotante.setUint8(k, trama[41 + k]);
+  const temp = u16(trama, 73) / 100;
+  return {
+    reloj: u32(trama, 15),                                // segundos Unix, reloj de la pulsera
+    pulso: trama[22],                                     // 0 = sin lectura
+    rr,                                                   // milisegundos
+    movimiento: vistaFlotante.getFloat32(0, true),        // aceleración dinámica, g
+    pasos: u16(trama, 57),                                // contador; se reinicia al ponérsela
+    actividad: trama[63],                                 // 0 quieto, 1 caminar, 2 correr, 255 nada
+    tempPiel: temp >= 5 && temp <= 45 ? temp : null,      // °C
+    estado: (trama[81] >> 4) & 3,                         // ver ESTADOS
+  };
+}
+
+export function leerMeta(trama) {
+  return { clase: trama[10], reloj: u32(trama, 11) };
+}
+
+/** Los 8 bytes del fin de tramo que hay que devolver para confirmarlo. */
+export function fichaDeFin(trama) {
+  return trama.slice(21, 29);
+}
+
+export function leerEvento(trama) {
+  return { id: u16(trama, 10), reloj: u32(trama, 12) };
+}
+
+export const aHex = (b) => Array.from(b, (v) => v.toString(16).padStart(2, '0')).join('');

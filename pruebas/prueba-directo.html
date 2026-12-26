@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pruebas de la conexión directa</title>
+<style>
+  body { font: 15px/1.5 system-ui, sans-serif; margin: 24px; max-width: 760px; }
+  li { margin: 4px 0; }
+  .bien::marker { content: "✓  "; color: #0a8a1f; }
+  .mal { color: #c0262d; }
+  .mal::marker { content: "✗  "; }
+  #final { font-weight: 600; font-size: 18px; margin-top: 16px; }
+</style>
+</head>
+<body>
+<h1>Pruebas de la conexión directa</h1>
+<p>Usan una pulsera simulada con datos inventados y una base aparte («noren-prueba»), que se borra al empezar. No tocan tu pulsera ni tus datos.</p>
+<ol id="lista"></ol>
+<p id="final">Corriendo…</p>
+<script type="module">
+import { Directo } from '../js/directo.js';
+import { BluetoothSimulado, fisiologia } from '../js/simulada.js';
+import { abrirAlmacen, borrarAlmacen } from '../js/almacen.js';
+import * as w from '../js/whoop5.js';
+
+const BASE = 'noren-prueba';
+const lista = document.getElementById('lista');
+let fallas = 0;
+function anotar(bien, texto) {
+  const li = document.createElement('li');
+  li.className = bien ? 'bien' : 'mal';
+  li.textContent = texto;
+  lista.append(li);
+  if (!bien) fallas++;
+}
+const igual = (a, b, texto) => anotar(JSON.stringify(a) === JSON.stringify(b), JSON.stringify(a) === JSON.stringify(b) ? texto : `${texto}: salió ${JSON.stringify(a)}, se esperaba ${JSON.stringify(b)}`);
+const pausa = (ms) => new Promise((ok) => setTimeout(ok, ms));
+async function hasta(condicion, ms = 20000) {
+  const fin = performance.now() + ms;
+  while (performance.now() < fin) { if (condicion()) return true; await pausa(20); }
+  return false;
+}
+
+// Reloj fijo: un mediodía cualquiera, para que las pruebas den siempre lo mismo.
+const AHORA = Math.floor(new Date(2026, 10, 20, 12, 0, 30).getTime() / 1000);
+const reloj = () => AHORA;
+/** Cuántos registros debe entregar la simulada entre dos segundos, y cuántos con pulso. */
+function esperado(desde, hastaS, porTramo = 60) {
+  const fin = Math.floor((hastaS - 1_700_000_000) / porTramo) * porTramo + 1_700_000_000;   // la página en curso no se entrega
+  let n = 0, rr = 0;
+  for (let t = desde; t < fin; t++) { const f = fisiologia(t); if (f) { n++; rr += f.rr.length; } }
+  return { n, rr, fin };
+}
+
+async function correr() {
+  await borrarAlmacen(BASE);
+
+  // ── 1. Bajada completa de 3 horas, con tramas partidas en pedazos de 100 bytes ──
+  const desde1 = AHORA - 3 * 3600;
+  let sim = new BluetoothSimulado({ dias: 3 / 24, ahora: reloj });
+  let d = await Directo.crear({ bluetooth: sim, base: BASE, confirmar: async (nombre) => nombre === 'Pulsera simulada' });
+  igual(d.e.fase, 'sin-elegir', 'Arranca sin pulsera elegida');
+  const fases = [];
+  d.addEventListener('estado', (e) => { const f = e.detail.estado.historial.fase; if (fases[fases.length - 1] !== f) fases.push(f); });
+  let pulsos = 0;
+  d.addEventListener('pulso', () => pulsos++);
+  await d.conectar();
+  anotar(await hasta(() => d.e.historial.fase === 'al-dia'), 'La bajada llega a «al día»');
+  const e1 = esperado(desde1, AHORA);
+  let t = await d.almacen.totales();
+  igual([t.del_historial, t.intervalos], [e1.n, e1.rr], `Se guardaron los ${e1.n} registros y sus ${e1.rr} intervalos, ni uno más ni uno menos`);
+  igual(t.historial_hasta, (e1.fin - 1) * 1000, 'El último segundo guardado es el último que mandó la pulsera');
+  igual(d.e.elegido, 'Pulsera simulada', 'La pulsera elegida quedó recordada');
+  igual([d.e.fabricante, d.e.bateria], ['NOREN (simulada)', 77], 'Leyó fabricante y batería');
+  anotar(fases.includes('bajando') && fases[fases.length - 1] === 'al-dia', `Pasó por «bajando» y terminó en «al día» (${fases.join(' → ')})`);
+  igual((await d.almacen.crudoPendiente()).length, 0, 'No quedó ningún tramo crudo sin integrar');
+  igual([sim.confirmados, sim.repetidos], [sim.enviados, 0], 'Cada tramo se confirmó una sola vez y la pulsera no tuvo que repetir ninguno');
+
+  // Consultas
+  const m = await d.minutos(desde1 * 1000, AHORA * 1000);
+  let seg = 0, con = 0;
+  for (let i = 0; i < m.n; i++) { seg += m.seg[i]; con += m.con[i]; }
+  igual([seg, con], [e1.n, e1.n], 'El resumen por minuto suma los mismos segundos');
+  const p = await d.pulso(desde1 * 1000, AHORA * 1000, 60);
+  anotar(p.t.length > 170 && p.paso_ms === 60000 && p.min.every((v, i) => v <= p.prom[i] && p.prom[i] <= p.max[i]), `El pulso por minuto tiene ${p.t.length} tramos coherentes`);
+  const r = await d.rr(desde1 * 1000, AHORA * 1000);
+  igual(r.t.length, e1.rr, 'Los intervalos RR salen completos');
+  anotar(r.t.every((x, i) => i === 0 || x >= r.t[i - 1]), 'Los intervalos RR salen en orden');
+  const h = await d.hrv5(desde1 * 1000, AHORA * 1000);
+  anotar(h.x.length >= 30 && h.y.every((v) => v > 2 && v < 120), `Hay HRV en ${h.x.length} tramos de 5 minutos, con valores razonables`);
+  const csv = await d.csv('pulso', desde1 * 1000, AHORA * 1000);
+  igual(csv.trim().split('\r\n').length, e1.n + 1, 'El CSV trae un renglón por segundo más el encabezado');
+
+  // ── 2. Pulso en vivo ──
+  anotar(await hasta(() => pulsos >= 2, 4000), 'Llegan lecturas de pulso en vivo');
+  await d._volcar();
+  const viv = await d.recientes(120);
+  anotar(viv.pulso.t.length >= 1, 'Lo captado en vivo se guarda y se puede consultar');
+
+  // ── 3. Volver a conectar no repite nada ──
+  await d.desconectar();
+  igual(d.e.fase, 'desconectado', 'Al desconectar queda en «desconectado»');
+  const antes = (await d.almacen.totales()).del_historial;
+  await d.conectar();
+  await hasta(() => d.e.historial.fase === 'al-dia' && d.e.fase === 'conectado');
+  await pausa(200);
+  igual((await d.almacen.totales()).del_historial, antes, 'Conectar otra vez no duplica registros');
+  await d.desconectar();
+  d.almacen.cerrar();
+
+  // ── 4. La conexión se cae a media bajada: se conserva lo bajado y se completa al volver ──
+  await borrarAlmacen(BASE);
+  sim = new BluetoothSimulado({ dias: 2 / 24, ahora: reloj, cortarEn: 40 });
+  d = await Directo.crear({ bluetooth: sim, base: BASE });
+  await d.conectar();
+  anotar(await hasta(() => d.e.fase === 'buscando' || d.e.historial.fase === 'incompleto', 8000), 'Detecta la caída a media bajada');
+  await pausa(100);
+  const parcial = (await d.almacen.totales()).del_historial;
+  anotar(parcial > 0 && sim.confirmados >= 39, `Lo bajado antes de la caída quedó guardado (${parcial} registros, ${sim.confirmados} tramos confirmados)`);
+  sim.cortarEn = 0;
+  anotar(await hasta(() => d.e.historial.fase === 'al-dia', 15000), 'Se reconecta sola y termina la bajada');
+  const e4 = esperado(AHORA - 2 * 3600, AHORA);
+  igual((await d.almacen.totales()).del_historial, e4.n, 'Tras la caída no falta ni sobra ningún registro');
+  await d.desconectar();
+  d.almacen.cerrar();
+
+  // ── 5. La app se cerró a media bajada: lo crudo guardado se integra al abrir ──
+  await borrarAlmacen(BASE);
+  const a = await abrirAlmacen(BASE);
+  const sueltos = new BluetoothSimulado({ dias: 1 / 24, ahora: reloj });
+  const tramas = [];
+  sueltos.c.datos.avisa = true;
+  const ens = new w.Ensamblador();
+  sueltos.c.datos.addEventListener('characteristicvaluechanged', (e) => { const v = e.target.value; tramas.push(...ens.recibir(new Uint8Array(v.buffer.slice(v.byteOffset, v.byteOffset + v.byteLength)))); });
+  sueltos._siguienteTramo();
+  const registros = tramas.filter(w.esRegistroSegundo);
+  const bytes = new Uint8Array(registros.length * w.LARGO_REGISTRO);
+  registros.forEach((x, i) => bytes.set(x, i * w.LARGO_REGISTRO));
+  await a.anotarCrudo(bytes.buffer, 0, 0);
+  igual((await a.totales()).del_historial, 0, 'Con el tramo solo en crudo, todavía no cuenta');
+  a.cerrar();
+  d = await Directo.crear({ bluetooth: sueltos, base: BASE });
+  igual([d.recuperados, (await d.almacen.totales()).del_historial, (await d.almacen.crudoPendiente()).length], [registros.length, registros.length, 0],
+    `Al abrir se recuperan los ${registros.length} registros que habían quedado a medias`);
+  d.almacen.cerrar();
+
+  // ── 6. Pulsera que acepta el pedido pero no entrega nada (historial retenido) ──
+  await borrarAlmacen(BASE);
+  sim = new BluetoothSimulado({ dias: 1 / 24, ahora: reloj, retener: true });
+  d = await Directo.crear({ bluetooth: sim, base: BASE, tiempos: { primerDato: 400 } });
+  await d.conectar();
+  anotar(await hasta(() => d.e.historial.fase === 'retenido', 5000), 'Si la pulsera no entrega nada, lo dice («retenido») en vez de quedarse esperando');
+  await d.desconectar();
+  d.almacen.cerrar();
+
+  // ── 7. La pulsera repite un fin de tramo que tardamos en confirmar: no se guarda dos veces ──
+  await borrarAlmacen(BASE);
+  sim = new BluetoothSimulado({ dias: 0.25 / 24, ahora: reloj });
+  d = await Directo.crear({ bluetooth: sim, base: BASE });
+  const anotarDeVerdad = d.almacen.anotarCrudo.bind(d.almacen);
+  let lentos = 1;
+  d.almacen.anotarCrudo = async (...x) => { if (lentos-- > 0) await pausa(2300); return anotarDeVerdad(...x); };   // el primer guardado tarda
+  await d.conectar();
+  anotar(await hasta(() => d.e.historial.fase === 'al-dia', 15000), 'Termina aunque un guardado tarde más que la paciencia de la pulsera');
+  const e7 = esperado(AHORA - 900, AHORA);
+  igual([(await d.almacen.totales()).del_historial, sim.repetidos >= 1], [e7.n, true], 'La pulsera repitió un fin de tramo y aun así no hay registros de más');
+  await d.desconectar();
+  d.almacen.cerrar();
+
+  await borrarAlmacen(BASE);
+}
+
+correr().catch((e) => { anotar(false, `Se rompió: ${e && e.stack ? e.stack : e}`); }).finally(() => {
+  document.getElementById('final').textContent = fallas ? `FALLARON ${fallas}` : 'TODO BIEN';
+});
+</script>
+</body>
+</html>

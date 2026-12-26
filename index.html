@@ -1,0 +1,347 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>NOREN</title>
+<meta name="description" content="Sueño, recuperación, carga, pulso y HRV desde tu pulsera, guardados en tu propio aparato.">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#F2F1ED" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#131416" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="NOREN">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="iconos/icono-180.png">
+<link rel="icon" type="image/png" href="iconos/icono-192.png">
+<link rel="stylesheet" href="estilos.css">
+</head>
+<body>
+
+<header class="cabecera">
+  <div class="marca">
+    <svg class="simbolo" viewBox="0 0 100 100" aria-hidden="true">
+      <path d="M28 50 A22 22 0 0 1 39.67 30.58 L60.33 69.42 A22 22 0 0 0 72 50" />
+    </svg>
+    <span class="nombre">NOREN</span>
+  </div>
+  <div class="enlace" id="enlace" role="status">
+    <span class="punto" aria-hidden="true"></span><span id="enlace-texto">Conectando…</span>
+  </div>
+</header>
+
+<main id="principal">
+
+  <p class="franja" id="franja-demo" hidden>Demostración: los datos son inventados por una pulsera simulada.</p>
+
+  <!-- Solo en modo directo: conectar, emparejar y avance de la bajada -->
+  <div class="tarjeta conexion" id="tarjeta-conectar" hidden>
+    <div class="tarjeta-cabeza">
+      <h2 id="conectar-titulo">Conecta tu pulsera</h2>
+      <p class="nota" id="conectar-nota"></p>
+    </div>
+    <div class="avance" id="conectar-avance" role="progressbar" aria-label="Avance de la bajada" aria-valuemin="0" aria-valuemax="100" hidden><span></span></div>
+    <button type="button" class="boton primario" id="conectar" hidden>Conectar</button>
+  </div>
+
+  <!-- ───────────── Resumen ───────────── -->
+  <section class="vista" id="vista-resumen" aria-labelledby="titulo-resumen">
+    <div class="filtro-dia">
+      <button type="button" class="boton-icono" id="resumen-anterior" aria-label="Día anterior">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>
+      </button>
+      <h1 id="titulo-resumen">Hoy</h1>
+      <button type="button" class="boton-icono" id="resumen-siguiente" aria-label="Día siguiente">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>
+      </button>
+    </div>
+
+    <div class="tarjeta anillos">
+      <div class="anillo" id="anillo-sueno">
+        <div class="anillo-dibujo">
+          <svg viewBox="0 0 100 100" aria-hidden="true"><circle class="anillo-pista" cx="50" cy="50" r="42"/><circle class="anillo-valor" cx="50" cy="50" r="42"/></svg>
+          <p class="anillo-cifra"><span>—</span></p>
+        </div>
+        <p class="anillo-nombre">Sueño</p>
+        <p class="nota"></p>
+      </div>
+      <div class="anillo" id="anillo-recuperacion">
+        <div class="anillo-dibujo">
+          <svg viewBox="0 0 100 100" aria-hidden="true"><circle class="anillo-pista" cx="50" cy="50" r="42"/><circle class="anillo-valor" cx="50" cy="50" r="42"/></svg>
+          <p class="anillo-cifra"><span>—</span></p>
+        </div>
+        <p class="anillo-nombre">Recuperación</p>
+        <p class="nota"></p>
+      </div>
+      <div class="anillo" id="anillo-carga">
+        <div class="anillo-dibujo">
+          <svg viewBox="0 0 100 100" aria-hidden="true"><circle class="anillo-pista" cx="50" cy="50" r="42"/><circle class="anillo-valor" cx="50" cy="50" r="42"/></svg>
+          <p class="anillo-cifra"><span>—</span></p>
+        </div>
+        <p class="anillo-nombre">Carga</p>
+        <p class="nota"></p>
+      </div>
+    </div>
+
+    <div class="fichas">
+      <div class="tarjeta ficha">
+        <p class="rotulo">HRV de la noche</p>
+        <p class="cifra"><span id="res-hrv">—</span><span class="unidad">ms</span></p>
+        <p class="nota" id="res-hrv-nota"></p>
+      </div>
+      <div class="tarjeta ficha">
+        <p class="rotulo">Pulso en reposo</p>
+        <p class="cifra"><span id="res-reposo">—</span><span class="unidad">lpm</span></p>
+        <p class="nota" id="res-reposo-nota"></p>
+      </div>
+    </div>
+
+    <div class="fichas">
+      <div class="tarjeta ficha">
+        <p class="rotulo">Temperatura de piel</p>
+        <p class="cifra"><span id="res-temp">—</span><span class="unidad">°C</span></p>
+        <p class="nota" id="res-temp-nota"></p>
+      </div>
+      <div class="tarjeta ficha">
+        <p class="rotulo">Pasos</p>
+        <p class="cifra"><span id="res-pasos">—</span></p>
+        <p class="nota" id="res-pasos-nota"></p>
+      </div>
+    </div>
+
+    <div class="tarjeta">
+      <div class="tarjeta-cabeza">
+        <h2>Sueño</h2>
+        <p class="nota" id="sueno-nota">Según lo que la pulsera marcó como dormido.</p>
+      </div>
+      <div class="tira" id="sueno-tira" hidden>
+        <svg viewBox="0 0 600 34" preserveAspectRatio="none" role="img" aria-labelledby="sueno-tira-titulo"><title id="sueno-tira-titulo">Noche</title></svg>
+        <div class="tira-horas"><span id="sueno-desde"></span><span class="tira-leyenda"><i class="dormido"></i>dormido <i class="despierto"></i>despierto</span><span id="sueno-hasta"></span></div>
+      </div>
+      <dl class="datos" id="sueno-datos"></dl>
+    </div>
+
+    <div class="tarjeta">
+      <div class="tarjeta-cabeza">
+        <h2>Carga del día</h2>
+        <p class="nota" id="carga-nota"></p>
+      </div>
+      <ul class="zonas" id="zonas"></ul>
+    </div>
+
+    <details class="tarjeta plegable">
+      <summary>Cómo se calcula</summary>
+      <p class="texto">Son estimaciones propias de NOREN con lo que tu pulsera guarda cada segundo. No son las fórmulas de WHOOP, que no son públicas, y no son un diagnóstico médico.</p>
+      <p class="texto"><strong>Sueño.</strong> La pulsera marca cada segundo como dormido o no. El sueño principal es el periodo con más tiempo dormido entre las 18:00 de la víspera y las 18:00 del día; las pausas despierto de hasta 20 minutos quedan dentro. El porcentaje compara lo dormido con las horas que dices necesitar.</p>
+      <p class="texto"><strong>HRV de la noche.</strong> Mediana del RMSSD de los tramos de 5 minutos mientras dormías. <strong>Pulso en reposo.</strong> El promedio más bajo de 5 minutos seguidos mientras dormías.</p>
+      <p class="texto"><strong>Recuperación.</strong> Compara tu noche con tus noches anteriores (hasta 14): pesa 60 % el HRV, 25 % el pulso en reposo y 15 % el sueño. En tu nivel habitual queda cerca de 60 %. Necesita al menos 3 noches anteriores.</p>
+      <p class="texto"><strong>Carga.</strong> Suma los minutos del día según qué tan arriba de tu reposo estuvo el pulso, y los lleva a una escala de 0 a 21 que crece cada vez más despacio. Depende del pulso máximo que pongas en Pulsera.</p>
+    </details>
+  </section>
+
+  <!-- ───────────── Ahora ───────────── -->
+  <section class="vista" id="vista-ahora" aria-labelledby="titulo-ahora" hidden>
+    <h1 class="oculto-visual" id="titulo-ahora">Ahora</h1>
+
+    <div class="tarjeta heroe">
+      <p class="rotulo">Pulso</p>
+      <p class="cifra-heroe"><span id="pulso-ahora">—</span><span class="unidad">lpm</span></p>
+      <p class="nota" id="pulso-nota">Esperando la primera lectura</p>
+    </div>
+
+    <div class="fichas">
+      <div class="tarjeta ficha">
+        <p class="rotulo">HRV (RMSSD)</p>
+        <p class="cifra"><span id="rmssd-ahora">—</span><span class="unidad">ms</span></p>
+        <p class="nota" id="rmssd-nota">últimos 2 min</p>
+      </div>
+      <div class="tarjeta ficha">
+        <p class="rotulo">Último intervalo</p>
+        <p class="cifra"><span id="rr-ahora">—</span><span class="unidad">ms</span></p>
+        <p class="nota">entre dos latidos</p>
+      </div>
+    </div>
+
+    <div class="tarjeta">
+      <div class="tarjeta-cabeza">
+        <h2>Pulso, últimos 5 minutos</h2>
+        <p class="nota" id="resumen-5min"></p>
+      </div>
+      <div class="grafica" id="grafica-vivo"></div>
+    </div>
+
+    <div class="tarjeta">
+      <div class="tarjeta-cabeza">
+        <h2>Intervalo entre latidos, últimos 2 minutos</h2>
+        <p class="nota">Cada punto es un latido. Entre más sube y baja, mayor HRV.</p>
+      </div>
+      <div class="grafica" id="grafica-rr"></div>
+    </div>
+  </section>
+
+  <!-- ───────────── Día ───────────── -->
+  <section class="vista" id="vista-dia" aria-labelledby="titulo-dia" hidden>
+    <div class="filtro-dia">
+      <button type="button" class="boton-icono" id="dia-anterior" aria-label="Día anterior">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>
+      </button>
+      <h1 id="titulo-dia">Hoy</h1>
+      <button type="button" class="boton-icono" id="dia-siguiente" aria-label="Día siguiente">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>
+      </button>
+    </div>
+    <p class="nota centrada" id="dia-historial"></p>
+
+    <div class="fichas tres">
+      <div class="tarjeta ficha">
+        <p class="rotulo">Mínimo</p>
+        <p class="cifra"><span id="dia-min">—</span><span class="unidad">lpm</span></p>
+      </div>
+      <div class="tarjeta ficha">
+        <p class="rotulo">Promedio</p>
+        <p class="cifra"><span id="dia-prom">—</span><span class="unidad">lpm</span></p>
+      </div>
+      <div class="tarjeta ficha">
+        <p class="rotulo">Máximo</p>
+        <p class="cifra"><span id="dia-max">—</span><span class="unidad">lpm</span></p>
+      </div>
+    </div>
+
+    <div class="fichas">
+      <div class="tarjeta ficha">
+        <p class="rotulo">Tiempo registrado</p>
+        <p class="cifra"><span id="dia-tiempo">—</span></p>
+        <p class="nota" id="dia-tiempo-nota"></p>
+      </div>
+      <div class="tarjeta ficha">
+        <p class="rotulo">HRV (RMSSD)</p>
+        <p class="cifra"><span id="dia-rmssd">—</span><span class="unidad">ms</span></p>
+        <p class="nota" id="dia-rmssd-nota">mediana de tramos de 5 min</p>
+      </div>
+    </div>
+
+    <div class="tarjeta">
+      <div class="tarjeta-cabeza">
+        <h2>Pulso del día</h2>
+        <p class="nota">La línea es el promedio de cada tramo; la franja va del mínimo al máximo.</p>
+      </div>
+      <div class="grafica" id="grafica-dia"></div>
+    </div>
+
+    <div class="tarjeta">
+      <div class="tarjeta-cabeza">
+        <h2>HRV del día (RMSSD)</h2>
+        <p class="nota">Un valor por cada tramo de 5 minutos con suficientes latidos seguidos.</p>
+      </div>
+      <div class="grafica" id="grafica-hrv"></div>
+    </div>
+
+    <div class="tarjeta">
+      <div class="tarjeta-cabeza"><h2>Llevarte los datos de este día</h2></div>
+      <div class="acciones">
+        <a class="boton" id="exportar-pulso" download>Pulso en CSV</a>
+        <a class="boton" id="exportar-rr" download>Intervalos en CSV</a>
+      </div>
+    </div>
+  </section>
+
+  <!-- ───────────── Pulsera ───────────── -->
+  <section class="vista" id="vista-pulsera" aria-labelledby="titulo-pulsera" hidden>
+    <h1 id="titulo-pulsera">Pulsera</h1>
+
+    <div class="tarjeta">
+      <div class="tarjeta-cabeza"><h2 id="pulsera-nombre">Sin pulsera elegida</h2><p class="nota" id="pulsera-fase"></p></div>
+      <dl class="datos" id="pulsera-datos"></dl>
+      <div class="acciones">
+        <button type="button" class="boton" id="conectar-2" hidden>Conectar</button>
+        <button type="button" class="boton" id="bajar-ahora" hidden>Buscar historial nuevo</button>
+        <button type="button" class="boton" id="desconectar" hidden>Desconectar</button>
+        <button type="button" class="boton secundario" id="olvidar" hidden>Dejar de leer esta pulsera</button>
+      </div>
+    </div>
+
+    <div class="tarjeta" id="tarjeta-candidatos" hidden>
+      <div class="tarjeta-cabeza">
+        <h2>Elige tu pulsera</h2>
+        <p class="nota">Estas son las que se ven cerca de la computadora. Elige solo la tuya: las demás son de otras personas.</p>
+      </div>
+      <ul class="lista" id="candidatos"></ul>
+      <p class="nota" id="candidatos-vacio">Buscando pulseras cercanas…</p>
+    </div>
+
+    <div class="tarjeta">
+      <div class="tarjeta-cabeza"><h2>Lo guardado</h2></div>
+      <dl class="datos" id="totales"></dl>
+      <div class="acciones" data-modo="puente">
+        <a class="boton" href="/api/exportar?tipo=pulso" download>Todo el pulso en CSV</a>
+        <a class="boton" href="/api/exportar?tipo=rr" download>Todos los intervalos en CSV</a>
+      </div>
+      <p class="nota" data-modo="directo">Para llevarte los datos, exporta cada día desde la pestaña Día.</p>
+    </div>
+
+    <div class="tarjeta">
+      <div class="tarjeta-cabeza">
+        <h2>Ajustes del resumen</h2>
+        <p class="nota">Se usan para la carga y para el porcentaje de sueño.</p>
+      </div>
+      <div class="campos">
+        <label for="ajuste-maximo">Pulso máximo (lpm)
+          <input id="ajuste-maximo" type="number" inputmode="numeric" min="120" max="230" step="1">
+          <small>Si no lo sabes: 208 menos 0.7 por tu edad.</small>
+        </label>
+        <label for="ajuste-sueno">Horas de sueño que necesitas
+          <input id="ajuste-sueno" type="number" inputmode="decimal" min="4" max="12" step="0.5">
+        </label>
+      </div>
+    </div>
+
+    <div class="tarjeta" id="tarjeta-modo" hidden>
+      <div class="tarjeta-cabeza">
+        <h2>De dónde lee la app</h2>
+        <p class="nota" id="modo-nota"></p>
+      </div>
+      <div class="acciones"><button type="button" class="boton" id="cambiar-modo"></button></div>
+    </div>
+
+    <div class="tarjeta">
+      <div class="tarjeta-cabeza"><h2>Qué es esto</h2></div>
+      <p class="texto" data-modo="puente">La computadora lee el pulso de tu pulsera por Bluetooth y lo guarda ahí mismo; esta app solo lo muestra. Nada sale a internet.</p>
+      <p class="texto" data-modo="puente">La pulsera también guarda por su cuenta un registro cada segundo. Cuando vuelve a estar cerca de la computadora, el puente baja lo que juntó y el día se completa solo.</p>
+      <p class="texto" data-modo="directo">Esta app habla con tu pulsera por Bluetooth y guarda todo en este mismo aparato. Nada sale a internet.</p>
+      <p class="texto" data-modo="directo">La pulsera guarda por su cuenta un registro cada segundo mientras la traes puesta. Cada vez que abres la app y tocas Conectar, baja lo que juntó. Mientras baja, deja la app abierta y la pulsera cerca.</p>
+      <p class="texto">El HRV (variabilidad del pulso) se calcula con los intervalos que la pulsera entrega cuando la señal es buena; si te mueves mucho habrá menos. Es una herramienta de desarrollo, no un dispositivo médico.</p>
+    </div>
+  </section>
+</main>
+
+<nav class="pestanas" aria-label="Secciones">
+  <button type="button" data-vista="resumen" aria-current="page">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg><span>Resumen</span>
+  </button>
+  <button type="button" data-vista="ahora">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l2.5-6 4 12 2.5-6h5"/></svg><span>Ahora</span>
+  </button>
+  <button type="button" data-vista="dia">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 7v12h16V7M8 4v5M16 4v5"/></svg><span>Día</span>
+  </button>
+  <button type="button" data-vista="pulsera">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="3"/><path d="M9 7l.7-4h4.6l.7 4M9 17l.7 4h4.6l.7-4"/></svg><span>Pulsera</span>
+  </button>
+</nav>
+
+<!-- PIN: solo aparece si el puente lo pide -->
+<div class="capa" id="capa-pin" hidden>
+  <form class="tarjeta dialogo" id="form-pin" autocomplete="off">
+    <h2>Escribe el PIN</h2>
+    <p class="texto">Es el número de 6 cifras que muestra la ventana del puente en tu computadora.</p>
+    <label class="oculto-visual" for="pin">PIN</label>
+    <input id="pin" name="pin" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="one-time-code" required>
+    <p class="aviso" id="pin-error" role="alert" hidden></p>
+    <button type="submit" class="boton primario">Entrar</button>
+  </form>
+</div>
+
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

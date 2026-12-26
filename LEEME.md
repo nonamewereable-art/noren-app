@@ -1,0 +1,123 @@
+# App móvil (web)
+
+App web sin dependencias ni paso de compilación: HTML, CSS y JavaScript en módulos. Muestra
+sueño, recuperación, carga, pulso y HRV de la pulsera.
+
+Puede sacar los datos de dos lugares, y elige sola al abrir:
+
+- **Directo:** la app habla con la pulsera por Bluetooth y guarda todo en el mismo aparato.
+  No hace falta computadora. Es lo que usa cuando no encuentra un puente.
+- **Puente:** la computadora lee la pulsera ([puente BLE](../puente-ble)) y la app le
+  pregunta. Es lo que usa cuando la página la sirve el puente.
+
+Con puente a la vista, la pestaña Pulsera deja cambiar de uno a otro.
+
+## Dónde funciona el modo directo
+
+Necesita Web Bluetooth y una página servida por HTTPS (o `localhost`).
+
+| Aparato | Con qué | Estado |
+|---|---|---|
+| Computadora (Windows, Mac) | Chrome o Edge | Probado en Windows con una WHOOP 5.0 real |
+| Android | Chrome | Sin probar |
+| iPhone | App **Bluefy** (gratis), no Safari | Sin probar en un iPhone |
+
+Safari no tiene Web Bluetooth, así que en iPhone la app no puede instalarse en la pantalla de
+inicio y leer la pulsera a la vez: se abre dentro de Bluefy. Bluefy pide HTTPS, no ofrece
+trabajo sin conexión (cada vez que se abre, la app se descarga de internet; los datos se
+quedan en el teléfono) y solo funciona con la app en pantalla. Detalle y fuentes en
+[whoop-5-protocolo.md](../../docs/investigacion/whoop-5-protocolo.md), sección 8.
+
+La pulsera acepta un solo emparejamiento a la vez: al emparejarla con el teléfono deja de
+entregarle historial a la computadora, y al revés.
+
+## Pantallas
+
+- **Resumen:** tres anillos (sueño, recuperación, carga), HRV de la noche, pulso en reposo,
+  temperatura de piel, pasos, la noche en una tira y los minutos por zona de pulso.
+- **Ahora:** pulso en vivo, HRV (RMSSD) de los últimos 2 minutos, último intervalo entre
+  latidos y dos gráficas.
+- **Día:** mínimo, promedio y máximo; tiempo registrado; pulso del día; RMSSD por tramos de
+  5 minutos; descarga en CSV.
+- **Pulsera:** conectar, desconectar, estado del historial, totales guardados y ajustes
+  (pulso máximo y horas de sueño).
+
+Sueño, recuperación y carga son **estimaciones propias**, no las de WHOOP. Cómo se calculan
+está al inicio de `js/resumen.js` y en la propia app («Cómo se calcula»). Falta validarlas:
+todavía no hay una noche real bajada, así que no se sabe si la marca de «dormido» de la
+pulsera es confiable, y los pasos no se han comparado con otra referencia.
+
+## Archivos
+
+| Archivo | Qué hace |
+|---|---|
+| `index.html`, `estilos.css` | Estructura y estilo (colores del manual de marca, claro y oscuro) |
+| `js/app.js` | Las cuatro pantallas, elegir la fuente y el arranque |
+| `js/directo.js` | Fuente directa: conexión por Web Bluetooth, pulso en vivo, reconexión |
+| `js/historial.js` | Bajada del historial de la pulsera (guardar antes de confirmar) |
+| `js/whoop5.js` | Protocolo de la WHOOP 5.0: tramas, comandos de solo lectura, registros |
+| `js/almacen.js`, `js/bloques.js` | Datos en el aparato (IndexedDB): un bloque por hora y su resumen por minuto |
+| `js/resumen.js` | Sueño, recuperación y carga |
+| `js/puente.js` | Fuente puente: habla con la computadora por HTTP y WebSocket |
+| `js/metricas.js` | Limpieza de intervalos RR y cálculo de RMSSD, SDNN y pNN50 |
+| `js/grafica.js` | Gráfica de línea en SVG con mira, globo y tabla de datos |
+| `js/simulada.js` | Pulsera simulada con datos inventados, para pruebas y demostración |
+
+## Cómo guarda los datos el modo directo
+
+- Cada tramo que manda la pulsera se guarda tal cual **antes** de confirmárselo, porque al
+  confirmarlo la pulsera lo borra de su memoria. Si la app se cierra a media bajada, al
+  abrirla se rehace con lo crudo.
+- Lo crudo se conserva 14 días (unos 11 MB por día). Lo decodificado ocupa cerca de 1.4 MB
+  por día y no se borra.
+- Son datos de salud: no salen del aparato. Para llevárselos, la pestaña Día exporta CSV.
+
+## Probar en la computadora
+
+```powershell
+software\puente-ble\.venv\Scripts\python.exe software\app-movil\pruebas\servir.py
+```
+
+- `http://localhost:8770/?demo=1`: la app completa con la pulsera simulada (cinco días
+  inventados). Usa una base aparte, `noren-demo`.
+- `http://localhost:8770/pruebas/prueba-directo.html`: 28 comprobaciones de la conexión
+  directa (bajada completa, caída a media bajada, cierre de la app, historial retenido).
+- `http://localhost:8770/`: modo directo de verdad. Con `?mirar=1` recibe el primer tramo
+  del historial y **no** lo confirma, así la pulsera lo conserva.
+
+Pruebas que no necesitan navegador:
+
+```powershell
+node software\app-movil\pruebas\probar-whoop5.mjs
+```
+
+```powershell
+node software\app-movil\pruebas\probar-bloques.mjs
+```
+
+```powershell
+node software\app-movil\pruebas\probar-resumen.mjs
+```
+
+Prueba con una pulsera real, sin gastar su historial (los pasos están al inicio del archivo;
+el panel del navegador de la app de escritorio no sirve para esto porque cancela la lista de
+aparatos Bluetooth):
+
+```powershell
+node software\app-movil\pruebas\probar-real.mjs "<nombre exacto de tu pulsera>"
+```
+
+Resultado del 2026-12-25 con Chrome 159 en Windows y una WHOOP 5.0 (firmware 50.44.1.0) ya
+emparejada con la computadora: conectó en 4 s, leyó batería, modelo y versiones, llegó pulso
+en vivo con intervalos y un tramo de 30 registros del historial, que quedó guardado y sin
+confirmar; el puente bajó después ese mismo tramo, así que la pulsera lo conservó. La app
+también se probó servida desde una subcarpeta, como queda en un sitio publicado.
+
+## Pendiente
+
+- Publicar la app en un sitio con HTTPS para abrirla en el iPhone con Bluefy.
+- Probarla en el iPhone con Bluefy: emparejamiento, bajada completa y si conserva lo guardado.
+- Validar sueño, recuperación, carga y pasos con noches reales.
+- Respaldo de lo guardado en el teléfono (hoy solo hay exportación por día).
+- App nativa para iPhone si hace falta sincronizar en segundo plano (ver sección 8 del
+  documento del protocolo).
