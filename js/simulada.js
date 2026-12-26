@@ -94,6 +94,17 @@ function tramaMeta(clase, reloj, cuenta = 0, pagina = 0) {
   return w.armarTrama(cuerpo, false);
 }
 
+function tramaEvento(id, t, datos = []) {
+  const cuerpo = new Uint8Array(12 + datos.length);
+  const v = new DataView(cuerpo.buffer);
+  cuerpo[0] = w.T_EVENTO;
+  v.setUint16(2, id, true);
+  v.setUint32(4, t, true);
+  v.setUint16(10, datos.length, true);
+  cuerpo.set(datos, 12);
+  return w.armarTrama(cuerpo, false);
+}
+
 class Caracteristica extends EventTarget {
   constructor(alEscribir = null, leer = null) { super(); this.alEscribir = alEscribir; this.leer = leer; this.value = null; this.avisa = false; }
   async startNotifications() { this.avisa = true; return this; }
@@ -123,6 +134,10 @@ export class BluetoothSimulado {
     const guardado = recordar ? JSON.parse(localStorage.getItem(recordar) || 'null') : null;
     this.recorte = guardado ? guardado.recorte : ahora() - dias * 86400;   // primer segundo aún no entregado
     this.pasos = guardado ? guardado.pasos : 0;
+    this.alarmas = new Map(guardado && guardado.alarmas ? guardado.alarmas : []);   // casilla -> segundo Unix
+    this.vibraciones = [];         // pulsos de cada orden de vibrar recibida
+    this.porAvisar = [];           // eventos que pasaron sin conexión: van en la siguiente bajada
+    this.vigia = setInterval(() => this._vigilarAlarmas(), 500);
     this.enviados = 0;
     this.confirmados = 0;
     this.repetidos = 0;
@@ -200,6 +215,31 @@ export class BluetoothSimulado {
 
   _pagina(t) { return Math.floor((t - ORIGEN) / this.porTramo) % PAGINAS; }
 
+  _recordar() {
+    if (this.recordar) localStorage.setItem(this.recordar, JSON.stringify({ recorte: this.recorte, pasos: this.pasos, alarmas: [...this.alarmas] }));
+  }
+
+  /** Manda un evento en vivo si hay conexión; si no, lo guarda para la siguiente bajada. */
+  _avisar(id, t, datos = []) {
+    const trama = tramaEvento(id, t, datos);
+    if (this.aparato.gatt.connected && this.c.evento.avisa) this._mandar(this.c.evento, trama);
+    else this.porAvisar.push(trama);
+  }
+
+  /** Como la pulsera: revisa cada medio segundo si ya toca alguna alarma, con o sin teléfono. */
+  _vigilarAlarmas() {
+    const ahora = this.ahora();
+    for (const [casilla, unix] of this.alarmas) {
+      if (unix > ahora) continue;
+      this.alarmas.delete(casilla);                     // suena una vez y se borra sola
+      this._recordar();
+      this.vibraciones.push('alarma');
+      this._avisar(w.EV_ALARMA_SONO, unix);
+      this._avisar(w.EV_VIBRO, unix);
+      this._avisar(w.EV_VIBRACION_TERMINO, unix + 30, [1, 0]);      // nadie la apagó: se acaba sola
+    }
+  }
+
   _alComando(trama) {
     if (trama[8] !== w.T_COMANDO) return;
     const secuencia = trama[9], comando = trama[10];
@@ -230,11 +270,42 @@ export class BluetoothSimulado {
         this.recorte = this.espera.hasta; this.pasos = this.espera.pasos;
         this.confirmados++;
         this.espera = null;
-        if (this.recordar) localStorage.setItem(this.recordar, JSON.stringify({ recorte: this.recorte, pasos: this.pasos }));
+        this._recordar();
         this._siguienteTramo();
       }
     } else if (comando === 10) {
       responder(w.EXITO);                                              // poner la hora: se acepta y ya
+    } else if (comando === w.VIBRAR) {
+      // [11] revisión 1, [12..19] efectos, [20..21] vueltas por efecto, [22] repeticiones (pulsos − 1)
+      if (trama[11] !== 1 || trama[22] > 7) { responder(w.FALLA, Uint8Array.of(1, 3)); return; }
+      responder(w.PENDIENTE, Uint8Array.of(1, 0));
+      setTimeout(() => {
+        this.vibraciones.push(trama[22] + 1);
+        this._avisar(w.EV_VIBRO, this.ahora());
+        responder(w.EXITO, Uint8Array.of(1, 5));
+      }, 150);
+    } else if (comando === w.PONER_ALARMA) {
+      // [11] revisión 4, [12] casilla, [13..16] segundo Unix, [29] repeticiones, [30] duración
+      const casilla = trama[12], unix = w.u32(trama, 13), duracion = trama[30];
+      if (trama[11] !== 4) responder(w.FALLA, Uint8Array.of(4, 6));
+      else if (casilla < 1 || casilla > w.CASILLAS_DE_ALARMA) responder(w.FALLA, Uint8Array.of(4, 11));
+      else if (unix <= this.ahora()) responder(w.FALLA, Uint8Array.of(4, 10));
+      else if (duracion < 30 || duracion > 120) responder(w.FALLA, Uint8Array.of(4, 4));
+      else {
+        this.alarmas.set(casilla, unix);
+        this._recordar();
+        this._avisar(w.EV_ALARMA_GUARDADA, this.ahora(), [3, casilla, ...trama.slice(13, 17), 0, 0]);
+        responder(w.EXITO, Uint8Array.of(4, 1));
+      }
+    } else if (comando === w.LEER_ALARMA) {
+      const casilla = trama[12], carga = new Uint8Array(21);
+      carga[0] = 4; carga[1] = casilla;
+      new DataView(carga.buffer).setUint32(2, this.alarmas.get(casilla) || 0, true);
+      if (trama[11] !== 4 || casilla < 1 || casilla > w.CASILLAS_DE_ALARMA) responder(w.FALLA, Uint8Array.of(4, 11)); else responder(w.EXITO, carga);
+    } else if (comando === w.QUITAR_ALARMA) {
+      if (trama[11] !== 2 || trama[12] < 1 || trama[12] > w.CASILLAS_DE_ALARMA) { responder(w.FALLA, Uint8Array.of(2)); return; }
+      if (this.alarmas.delete(trama[12])) { this._recordar(); this._avisar(w.EV_ALARMA_QUITADA, this.ahora()); }
+      responder(w.EXITO, Uint8Array.of(2));
     } else responder(w.NO_SOPORTADO);
   }
 
@@ -247,6 +318,7 @@ export class BluetoothSimulado {
       return;
     }
     let pasos = this.pasos, cuenta = 0;
+    for (const trama of this.porAvisar.splice(0)) this._mandar(this.c.datos, trama);      // lo que pasó sin conexión
     for (let t = desde; t < hasta; t++) {
       const f = fisiologia(t);
       if (!f) { pasos = 0; continue; }                                 // al volver a ponérsela, el contador arranca de cero

@@ -27,10 +27,37 @@ assert.equal(w.aHex(w.ponerReloj(9, 1790000000)), 'aa0110000001e0d123090a803bb16
 console.log('codificador: 8 tramas iguales a las de referencia');
 
 // ── Solo lectura: los comandos peligrosos no se pueden armar ──
-for (const prohibido of [23, 25, 33, 29, 32, 15, 142, 143, 144, 155, 10, 3, 14, 119]) {
+for (const prohibido of [23, 25, 33, 29, 32, 15, 142, 143, 144, 155, 10, 3, 14, 119, 19, 66, 67, 68, 69, 79, 122, 141]) {
   assert.throws(() => w.armar(1, prohibido), `dejó pasar el comando ${prohibido}`);
 }
 console.log('comandos fuera de la lista: rechazados');
+
+// ── Vibración y alarma: tramas iguales a las publicadas por los proyectos abiertos ──
+// Dos vienen de capturas de la app oficial (vibrar con secuencia 2 y poner alarma con
+// secuencia 0x38); las demás, de sus pruebas de referencia.
+assert.equal(w.aHex(w.vibrar(1, 1)), 'aa0114000001e1e1230113012f980000000000000000000098cb83a5');
+assert.equal(w.aHex(w.vibrar(1, 3)), 'aa0114000001e1e1230113012f98000000000000000002001aa9b597');
+assert.equal(w.aHex(w.vibrar(2, 2)), 'aa0114000001e1e1230213012f9800000000000000000100a090e5ad');
+assert.equal(w.aHex(w.ponerAlarma(0x38, 1, 1772710140)), 'aa011c000001e3812338420401fc68a96900002f980000000000000000071e0089335b59');
+assert.equal(w.aHex(w.leerAlarma(1, 1)), 'aa010c000001e74123014304010000000f085c70');
+assert.equal(w.aHex(w.quitarAlarma(1, 1)), 'aa010c000001e7412301450201000000b21e4529');
+assert.deepEqual([...w.ponerAlarma(1, 6, 1800000000, 120).subarray(11, 32)],
+  [4, 6, 0x00, 0xD2, 0x49, 0x6B, 0, 0, 0x2F, 0x98, 0, 0, 0, 0, 0, 0, 0, 0, 7, 120, 0]);      // 1800000000 = 0x6B49D200
+for (const mal of [() => w.vibrar(1, 0), () => w.vibrar(1, 9), () => w.vibrar(1, 1.5),
+  () => w.ponerAlarma(1, 0, 1800000000), () => w.ponerAlarma(1, 7, 1800000000), () => w.ponerAlarma(1, 255, 1800000000),
+  () => w.ponerAlarma(1, 1, 0), () => w.ponerAlarma(1, 1, 1800000000.5), () => w.ponerAlarma(1, 1, 1800000000, 29), () => w.ponerAlarma(1, 1, 1800000000, 121),
+  () => w.leerAlarma(1, 0), () => w.quitarAlarma(1, 255), () => w.quitarAlarma(1, 0)]) {
+  assert.throws(mal, `dejó pasar ${mal}`);
+}
+assert.equal(typeof w.probarAlarma, 'undefined');           // «probar alarma» (68) borra la guardada: no existe aquí
+console.log('vibración y alarma: 6 tramas iguales a las de referencia; lo inválido, rechazado');
+
+// ── Eventos: uno real de una 5.0 (doble golpe) y uno fabricado con datos ──
+const golpe = w.leerEvento(deHex('aa0110000100208130340e008089266a3d2a000030b8df92'));
+assert.deepEqual([golpe.id, golpe.reloj, golpe.datos.length], [w.EV_DOBLE_GOLPE, 0x6a268980, 0]);
+const termino = w.leerEvento(w.armarTrama(Uint8Array.from([w.T_EVENTO, 0, 100, 0, 0x80, 0x89, 0x26, 0x6a, 0, 0, 2, 0, 1, 2]), false));
+assert.deepEqual([termino.id, [...termino.datos]], [w.EV_VIBRACION_TERMINO, [1, 2]]);
+console.log('eventos: id, hora y datos');
 
 // ── Lectores: tramas fabricadas con los mismos desplazamientos que usa la pulsera ──
 function registro({ reloj, pulso, rr, movimiento, pasos, actividad, temp, estado }) {

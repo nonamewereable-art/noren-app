@@ -39,8 +39,9 @@ entregarle historial a la computadora, y al revés.
   latidos y dos gráficas.
 - **Día:** mínimo, promedio y máximo; tiempo registrado; pulso del día; RMSSD por tramos de
   5 minutos; descarga en CSV.
-- **Pulsera:** conectar, desconectar, estado del historial, totales guardados y ajustes
-  (pulso máximo y horas de sueño).
+- **Pulsera:** conectar, desconectar, estado del historial, totales guardados, ajustes
+  (pulso máximo y horas de sueño), copia en Google Drive y, en pruebas, alarma, temporizador
+  y prueba de vibración.
 
 Sueño, recuperación y carga son **estimaciones propias**, no las de WHOOP. Cómo se calculan
 está al inicio de `js/resumen.js` y en la propia app («Cómo se calcula»). Falta validarlas:
@@ -75,6 +76,22 @@ pulsera es confiable, y los pasos no se han comparado con otra referencia.
   por día y no se borra.
 - Son datos de salud: no salen del aparato, salvo la copia a Drive si su dueño la activa.
   Para llevárselos a mano, la pestaña Día exporta CSV.
+
+## Alarma y temporizador (modo directo, en pruebas)
+
+La pulsera guarda alarmas por su cuenta y vibra sola a esa hora, con o sin teléfono cerca,
+una sola vez; se apaga con doble golpe. La app solo le manda la hora:
+
+- **Alarma:** la próxima vez que den esa hora, en la casilla 1 de la pulsera.
+- **Temporizador:** otra alarma, a «ahora más N minutos», en la casilla 2.
+- **Probar vibración:** dos pulsos, para saber si la pulsera acepta la orden.
+
+Son las únicas órdenes que cambian algo en la pulsera (`vibrar`, `ponerAlarma`, `leerAlarma`
+y `quitarAlarma` en `js/whoop5.js`; lo demás del protocolo sigue siendo de solo lectura). La
+app muestra lo que la pulsera contestó y nunca da nada por hecho. Están probadas contra la
+pulsera simulada y contra tramas capturadas de la app oficial, pero **no en una pulsera real
+con firmware 50.44.x**: la investigación está en la sección 9 del documento del protocolo.
+No se mandan a media bajada del historial.
 
 ## Copia en Google Drive (modo directo)
 
@@ -111,8 +128,9 @@ software\puente-ble\.venv\Scripts\python.exe software\app-movil\pruebas\servir.p
 
 - `http://localhost:8770/?demo=1`: la app completa con la pulsera simulada (cinco días
   inventados). Usa una base aparte, `noren-demo`.
-- `http://localhost:8770/pruebas/prueba-directo.html`: 28 comprobaciones de la conexión
-  directa (bajada completa, caída a media bajada, cierre de la app, historial retenido).
+- `http://localhost:8770/pruebas/prueba-directo.html`: 37 comprobaciones de la conexión
+  directa (bajada completa, caída a media bajada, cierre de la app, historial retenido,
+  vibración, alarma y temporizador).
 - `http://localhost:8770/`: modo directo de verdad. Con `?mirar=1` recibe el primer tramo
   del historial y **no** lo confirma, así la pulsera lo conserva.
 
@@ -177,9 +195,12 @@ minuto en actualizar la página. Antes de subir, revisar que no se haya colado n
 ## Pendiente
 
 - Probarla en el iPhone con Bluefy: emparejamiento, bajada completa y si conserva lo guardado.
+- Probar vibración, alarma y temporizador en la pulsera real (firmware 50.44.1.0): si acepta
+  las órdenes, si suena sin el teléfono cerca y si el doble golpe la apaga.
+- Alarma que se repite cada día (la pulsera la borra al sonar; habría que volver a guardarla).
 - Validar sueño, recuperación, carga y pasos con noches reales.
-- Probar la copia a Drive con un guion de verdad y desde Bluefy (hasta ahora, solo contra el
-  guion simulado en la computadora).
+- Copia a Drive: el 2026-12-25 subió desde Bluefy a un guion de verdad el archivo del día y
+  el renglón del resumen. Falta confirmar la subida de los registros completos (`crudo/`).
 - Volver a cargar en la app lo que está en Drive, por si se pierde lo guardado en el teléfono.
 - App nativa para iPhone si hace falta sincronizar en segundo plano (ver sección 8 del
   documento del protocolo).

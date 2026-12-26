@@ -200,6 +200,7 @@ export class Directo extends EventTarget {
         debeParar: () => !this.querido || !dispositivo.gatt.connected,
         tiempos: this.tiempos,
         soloMirar: this.soloMirar,
+        alEvento: (ev, enVivo) => this._alEvento(ev, enVivo),
       });
       this.historial = historial;
       const saludo = await historial.preparar();
@@ -232,6 +233,51 @@ export class Directo extends EventTarget {
 
   /** Revisa ya si hay historial nuevo, sin esperar a la siguiente vuelta. */
   bajarAhora() { if (this.pedirBajada) this.pedirBajada(); }
+
+  // ─────────────────────────── vibración y alarma ──────────────────────────
+  // Son las únicas órdenes que cambian algo en la pulsera. Todas devuelven {ok, texto} con
+  // lo que contestó; nada se da por hecho si la pulsera no lo confirma.
+
+  /** Avisos de la pulsera sobre alarmas y vibración, en vivo o al bajar el historial. */
+  _alEvento(ev, enVivo) {
+    if (![w.EV_ALARMA_GUARDADA, w.EV_ALARMA_SONO, w.EV_ALARMA_QUITADA, w.EV_VIBRO, w.EV_VIBRACION_TERMINO].includes(ev.id)) return;
+    this._emitir('aviso', { id: ev.id, ts: ev.reloj * 1000, enVivo, causa: ev.id === w.EV_VIBRACION_TERMINO && ev.datos.length > 1 ? ev.datos[1] : null });
+  }
+
+  async _orden(numero, armar, hecho, espera = 12e3) {
+    const historial = this.historial;
+    if (!historial || !this.dispositivo || !this.dispositivo.gatt.connected) throw new Error('Conecta la pulsera primero.');
+    const r = await historial.ordenar(numero, armar, espera);
+    const estado = r.cuerpo.length > 1 ? r.cuerpo[1] : null;
+    const motivo = estado != null && w.ESTADOS_DE_ORDEN[estado] ? ` (${w.ESTADOS_DE_ORDEN[estado]})` : estado != null ? ` (código ${estado})` : '';
+    if (r.resultado === w.EXITO) return { ok: true, texto: hecho, estado, cuerpo: r.cuerpo };
+    if (r.resultado === w.PENDIENTE) return { ok: true, texto: `${hecho} La pulsera la dejó en curso y no mandó la confirmación final.`, estado, cuerpo: r.cuerpo };
+    if (r.resultado === w.NO_SOPORTADO) return { ok: false, texto: 'La pulsera dice que no admite esta orden.', estado, cuerpo: r.cuerpo };
+    if (r.resultado === w.FALLA) return { ok: false, texto: `La pulsera rechazó la orden${motivo}.`, estado, cuerpo: r.cuerpo };
+    return { ok: false, texto: 'La pulsera no contestó a la orden.', estado: null, cuerpo: r.cuerpo };
+  }
+
+  /** Vibra ahora (1 a 8 pulsos). */
+  vibrar(pulsos = 1) {
+    return this._orden(w.VIBRAR, (s) => w.vibrar(s, pulsos), 'La pulsera aceptó la orden de vibrar.', 15e3);
+  }
+
+  /** Guarda una alarma en la casilla (1 a 6) para el instante `unix` (segundos). Suena una vez. */
+  ponerAlarma(casilla, unix) {
+    return this._orden(w.PONER_ALARMA, (s) => w.ponerAlarma(s, casilla, unix), 'La pulsera guardó la alarma.');
+  }
+
+  /** Borra la alarma de una casilla. */
+  quitarAlarma(casilla) {
+    return this._orden(w.QUITAR_ALARMA, (s) => w.quitarAlarma(s, casilla), 'La pulsera borró la alarma.');
+  }
+
+  /** Lo que la pulsera dice tener en una casilla: {ok, unix} (unix null = vacía). */
+  async leerAlarma(casilla) {
+    const r = await this._orden(w.LEER_ALARMA, (s) => w.leerAlarma(s, casilla), 'La pulsera contestó.');
+    const unix = r.ok && r.cuerpo.length >= 6 ? w.u32(r.cuerpo, 2) : null;
+    return { ...r, unix: unix || null };
+  }
 
   async _pantallaEncendida(si) {
     try {

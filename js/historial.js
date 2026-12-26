@@ -71,11 +71,13 @@ export class Historial {
    * `servicio`: el servicio propio de la pulsera, ya obtenido de una conexión abierta.
    * `avisar(estado)`: se llama con el avance. `debeParar()`: true para cortar la bajada.
    */
-  constructor({ servicio, almacen, avisar, debeParar, tiempos = {}, soloMirar = false }) {
+  constructor({ servicio, almacen, avisar, debeParar, tiempos = {}, soloMirar = false, alEvento = null }) {
     this.servicio = servicio;
     this.almacen = almacen;
     this.avisar = avisar;
     this.debeParar = debeParar;
+    this.alEvento = alEvento;        // (evento, enVivo): avisos de la pulsera, en vivo o dentro del historial
+    this.enUso = false;              // una bajada o una orden en curso: comparten el canal de respuestas
     this.soloMirar = soloMirar;      // prueba: recibe el primer tramo y NO lo confirma (la pulsera lo conserva)
     this.esperaPrimerDato = tiempos.primerDato ?? ESPERA_PRIMER_DATO;
     this.esperaSilencio = tiempos.silencio ?? ESPERA_SILENCIO;
@@ -108,6 +110,35 @@ export class Historial {
     }
   }
 
+  /**
+   * Manda una orden que cambia algo en la pulsera (vibrar, alarma) y espera su respuesta.
+   * `armar(secuencia)` devuelve la trama, hecha con una de las funciones de whoop5.js.
+   * Devuelve {resultado, cuerpo, pendiente}; `resultado` es null si la pulsera no contestó.
+   * No se mezcla con una bajada: las dos usan el mismo canal de respuestas.
+   */
+  async ordenar(numero, armar, espera = 12e3) {
+    if (this.enUso) throw new Error('La pulsera está ocupada bajando su historial. Espera a que termine y vuelve a intentar.');
+    if (this.cortado || !this.comando) throw new Error('La pulsera no está conectada.');
+    this.enUso = true;
+    try {
+      this.respuestas.vaciar();
+      const secuencia = this._siguiente();
+      await this._escribir(armar(secuencia));
+      const fin = performance.now() + espera;
+      let pendiente = false;
+      for (;;) {
+        const resto = fin - performance.now();
+        const r = resto > 0 && !this.cortado ? await this.respuestas.tomar(resto) : null;
+        if (!r) return { resultado: pendiente ? w.PENDIENTE : null, cuerpo: new Uint8Array(0), pendiente };
+        if (r.comando !== numero || r.origen !== secuencia) continue;
+        if (r.resultado === w.PENDIENTE) { pendiente = true; continue; }      // «en curso»: falta la respuesta final
+        return { resultado: r.resultado, cuerpo: r.cuerpo, pendiente };
+      }
+    } finally {
+      this.enUso = false;
+    }
+  }
+
   async _rango() {
     const r = await this._pedir(w.RANGO, [0], 12e3);
     if (!r || r.resultado !== w.EXITO || r.cuerpo.length < 61) return null;
@@ -137,6 +168,7 @@ export class Historial {
           else if (trama[8] === w.T_EVENTO) {                        // evento en vivo
             const { eventos } = decodificar([trama]);
             if (eventos.length) this.almacen.integrar([], eventos).catch(() => {});
+            if (this.alEvento) for (const ev of eventos) this.alEvento(ev, true);
           }
         }
       };
@@ -178,7 +210,7 @@ export class Historial {
     const t1 = registros.length ? registros[registros.length - 1].reloj : null;
     tanda.claves.push(await this.almacen.anotarCrudo(bytes.buffer, t0, t1));
     for (const r of registros) tanda.registros.push(r);
-    for (const e of eventos) tanda.eventos.push(e);
+    for (const e of eventos) { tanda.eventos.push(e); if (this.alEvento) this.alEvento(e, false); }
     resultado.registros += registros.length;
     if (t0 != null) {
       resultado.desde = resultado.desde == null ? t0 * 1000 : Math.min(resultado.desde, t0 * 1000);
@@ -194,6 +226,14 @@ export class Historial {
 
   /** Baja todo lo pendiente. Devuelve el estado para mostrar en la app. */
   async bajar(maxMs = 30 * 60e3) {
+    if (this.enUso) {            // hay una orden en curso (vibrar, alarma): se intenta en la siguiente vuelta
+      return { fase: 'incompleto', registros: 0, desde: null, hasta: null, avance: null, revisado: Date.now(), detalle: 'La pulsera estaba atendiendo otra orden; se revisa en un momento.' };
+    }
+    this.enUso = true;
+    try { return await this._bajar(maxMs); } finally { this.enUso = false; }
+  }
+
+  async _bajar(maxMs) {
     const resultado = { fase: 'error', registros: 0, desde: null, hasta: null, avance: null, revisado: Date.now(), detalle: null };
     const antes = await this._rango();
     if (!antes) { resultado.detalle = 'La pulsera no informó cuánto historial tiene.'; return resultado; }

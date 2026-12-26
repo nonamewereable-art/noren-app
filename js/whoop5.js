@@ -116,6 +116,60 @@ export function ponerReloj(secuencia, unix) {
   return comando(secuencia, PONER_RELOJ, [unix & 0xFF, (unix >>> 8) & 0xFF, (unix >>> 16) & 0xFF, (unix >>> 24) & 0xFF, 0, 0, 0, 0]);
 }
 
+// ───────────── órdenes que sí cambian algo en la pulsera: vibración y alarma ─────────────
+// Formatos tomados de proyectos abiertos (docs/investigacion/whoop-5-protocolo.md, sección 9).
+// Hay una función por orden, y nada más: así ningún otro comando sale de aquí por accidente.
+// A propósito NO están «probar alarma» (68: borra la alarma guardada), «quitar todas» (69
+// con FF) ni «detener vibración» (122: sin probar en la 5.0).
+
+export const VIBRAR = 19, PONER_ALARMA = 66, LEER_ALARMA = 67, QUITAR_ALARMA = 69;
+export const CASILLAS_DE_ALARMA = 6;                 // la pulsera guarda hasta seis alarmas, numeradas de 1 a 6
+const EFECTOS = [0x2F, 0x98, 0, 0, 0, 0, 0, 0];      // el patrón de fábrica: el único visto en pulseras reales
+
+/** Segundo byte de la respuesta a vibrar y a las órdenes de alarma. */
+export const ESTADOS_DE_ORDEN = {
+  0: 'desconocido', 1: 'aceptada', 2: 'efecto inválido', 3: 'repeticiones inválidas', 4: 'duración inválida',
+  5: 'se reprodujo', 6: 'falló', 7: 'se agotó el tiempo', 8: 'la pulsera estaba ocupada', 9: 'detenida',
+  10: 'hora de alarma inválida', 11: 'casilla de alarma inválida', 12: 'último dato fuera de rango',
+};
+
+/** Eventos de la pulsera que tienen que ver con alarmas y vibración. */
+export const EV_DOBLE_GOLPE = 14, EV_ALARMA_GUARDADA = 56, EV_ALARMA_SONO = 57, EV_ALARMA_PROBADA = 58;
+export const EV_ALARMA_QUITADA = 59, EV_VIBRO = 60, EV_VIBRACION_TERMINO = 100;
+
+const casillaValida = (c) => Number.isInteger(c) && c >= 1 && c <= CASILLAS_DE_ALARMA;
+
+/** Vibra ahora, `pulsos` veces (1 a 8). */
+export function vibrar(secuencia, pulsos = 1) {
+  if (!Number.isInteger(pulsos) || pulsos < 1 || pulsos > 8) throw new Error('la vibración admite de 1 a 8 pulsos');
+  return comando(secuencia, VIBRAR, [1, ...EFECTOS, 0, 0, pulsos - 1]);
+}
+
+/**
+ * Guarda una alarma en la casilla `casilla` (1 a 6) para el instante `unix` (segundos, hora
+ * universal). Suena una vez, hasta `duracionS` segundos (30 a 120) o hasta el doble golpe, y
+ * se borra sola. La pulsera compara contra su propio reloj y rechaza una hora ya pasada.
+ */
+export function ponerAlarma(secuencia, casilla, unix, duracionS = 30) {
+  if (!casillaValida(casilla)) throw new Error('la casilla de alarma va de 1 a 6');
+  if (!Number.isInteger(unix) || unix < 1_577_836_800 || unix > 0xFFFFFFFF) throw new Error('hora de alarma inválida');
+  if (!Number.isInteger(duracionS) || duracionS < 30 || duracionS > 120) throw new Error('la alarma dura de 30 a 120 segundos');
+  return comando(secuencia, PONER_ALARMA, [4, casilla, unix & 0xFF, (unix >>> 8) & 0xFF, (unix >>> 16) & 0xFF, (unix >>> 24) & 0xFF, 0, 0,
+    ...EFECTOS, 0, 0, 7, duracionS, 0]);
+}
+
+/** Pregunta qué alarma hay en una casilla. */
+export function leerAlarma(secuencia, casilla) {
+  if (!casillaValida(casilla)) throw new Error('la casilla de alarma va de 1 a 6');
+  return comando(secuencia, LEER_ALARMA, [4, casilla]);
+}
+
+/** Borra la alarma de una casilla (solo esa). */
+export function quitarAlarma(secuencia, casilla) {
+  if (!casillaValida(casilla)) throw new Error('la casilla de alarma va de 1 a 6');
+  return comando(secuencia, QUITAR_ALARMA, [2, casilla]);
+}
+
 /** Junta notificaciones en tramas completas y válidas (una trama puede venir partida). */
 export class Ensamblador {
   constructor() {
@@ -224,8 +278,10 @@ export function fichaDeFin(trama) {
   return trama.slice(21, 29);
 }
 
+/** Evento: qué pasó, cuándo (reloj de la pulsera) y los datos que trae, si trae. */
 export function leerEvento(trama) {
-  return { id: u16(trama, 10), reloj: u32(trama, 12) };
+  const largo = trama.length >= 24 ? Math.min(u16(trama, 18), trama.length - 24) : 0;
+  return { id: u16(trama, 10), reloj: u32(trama, 12), datos: trama.subarray(20, 20 + Math.max(0, largo)) };
 }
 
 export const aHex = (b) => Array.from(b, (v) => v.toString(16).padStart(2, '0')).join('');

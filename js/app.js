@@ -645,6 +645,7 @@ async function pintarPulsera() {
     if (totales.ultima) fila(t, 'Última lectura', fechaYHora(totales.ultima));
   }
   pintarNube();
+  pintarAlarma();
   if (directo && fuente.almacen) {
     const espacio = await fuente.almacen.espacio();
     if (espacio.usado != null) fila(t, 'Espacio usado en este aparato', megas(espacio.usado));
@@ -748,6 +749,123 @@ $('nube-quitar')?.addEventListener('click', async () => {
   await nube.quitar();
   pintarNube();
 });
+
+// ─────────────────────────── alarma y temporizador ──────────────────────────
+// La alarma vive en la pulsera: se le manda la hora y ella vibra sola, con o sin teléfono
+// cerca, una sola vez. El temporizador es otra alarma, puesta a «ahora más N minutos». Aquí
+// solo se recuerda qué se le pidió, para mostrarlo; quien manda es la pulsera.
+
+const CASILLA_ALARMA = 1, CASILLA_TEMPORIZADOR = 2;      // de las seis que tiene la pulsera
+let alarmas = { alarma: null, temporizador: null, sono: null, fin: null };
+let mensajeDeAlarma = null;
+let ordenEnCurso = false;
+
+async function cargarAlarmas() {
+  if (directo && fuente.almacen) alarmas = { ...alarmas, ...(await fuente.almacen.leer('alarmas', {})) };
+}
+const guardarAlarmas = () => fuente.almacen.poner('alarmas', alarmas).catch(() => {});
+
+function cuando(unix) {
+  const ms = unix * 1000, hoy = inicioDelDia(Date.now()), d = inicioDelDia(ms);
+  const dia = d === hoy ? 'hoy' : d === diaSiguiente(hoy) ? 'mañana'
+    : new Date(ms).toLocaleDateString('es-MX', { weekday: 'short', day: 'numeric', month: 'short' });
+  return `${dia} a las ${hora(ms)}`;
+}
+
+function enCuanto(segundos) {
+  const m = Math.round(segundos / 60);
+  return m < 1 ? 'en menos de un minuto' : m < 60 ? `en ${m} min` : `en ${horasYMinutos(m)}`;
+}
+
+function pintarAlarma() {
+  const tarjeta = $('tarjeta-alarma');
+  if (!tarjeta) return;            // página guardada de una versión anterior, sin esta tarjeta
+  tarjeta.hidden = !directo || typeof fuente.vibrar !== 'function';
+  if (tarjeta.hidden) return;
+  const ahora = Date.now() / 1000;
+  for (const k of ['alarma', 'temporizador']) {      // lo que ya pasó deja de estar pendiente
+    if (alarmas[k] && alarmas[k].unix <= ahora) { alarmas[k] = null; guardarAlarmas(); }
+  }
+  const conectada = Boolean(lector) && lector.fase === 'conectado';
+  const bajando = Boolean(lector && lector.historial) && lector.historial.fase === 'bajando';
+
+  const dl = $('alarma-datos');
+  dl.textContent = '';
+  fila(dl, 'Alarma', alarmas.alarma ? cuando(alarmas.alarma.unix) : 'Sin alarma');
+  fila(dl, 'Temporizador', alarmas.temporizador
+    ? `termina a las ${hora(alarmas.temporizador.unix * 1000)} (${enCuanto(alarmas.temporizador.unix - ahora)})` : 'Sin temporizador');
+  if (alarmas.sono) {
+    const f = alarmas.fin && alarmas.fin.ts >= alarmas.sono && alarmas.fin.ts - alarmas.sono < 150e3 ? alarmas.fin : null;
+    fila(dl, 'Según la pulsera', `sonó el ${fechaYHora(alarmas.sono)}${f ? (f.causa === 2 ? ' y se apagó con doble golpe' : ' y se apagó sola') : ''}`);
+  }
+  $('alarma-nota').textContent = mensajeDeAlarma || (conectada
+    ? 'La alarma se guarda en la pulsera: vibra a esa hora aunque el teléfono no esté cerca, suena una sola vez y se apaga con doble golpe.'
+    : 'Conecta la pulsera para poner o quitar alarmas. Las que ya tiene guardadas suenan aunque el teléfono no esté.');
+  const libre = conectada && !bajando && !ordenEnCurso;
+  for (const id of ['alarma-poner', 'temporizador-poner', 'vibrar-probar', 'alarma-quitar', 'temporizador-quitar']) $(id).disabled = !libre;
+  $('alarma-quitar').hidden = !alarmas.alarma;
+  $('temporizador-quitar').hidden = !alarmas.temporizador;
+}
+
+/** Manda una orden a la pulsera y enseña lo que contestó. `accion` devuelve el texto a mostrar. */
+async function ordenar(accion) {
+  if (ordenEnCurso) return;
+  ordenEnCurso = true;
+  mensajeDeAlarma = 'Mandando la orden a la pulsera…';
+  pintarAlarma();
+  try { mensajeDeAlarma = await accion(); } catch (e) { mensajeDeAlarma = e && e.message ? e.message : String(e); }
+  ordenEnCurso = false;
+  pintarAlarma();
+}
+
+$('vibrar-probar')?.addEventListener('click', () => ordenar(async () => {
+  const r = await fuente.vibrar(2);
+  return r.ok ? `${r.texto} Debió vibrar dos veces.` : r.texto;
+}));
+
+$('alarma-poner')?.addEventListener('click', () => ordenar(async () => {
+  const [h, m] = ($('alarma-hora').value || '').split(':').map(Number);
+  if (!Number.isInteger(h) || !Number.isInteger(m)) return 'Elige una hora para la alarma.';
+  const d = new Date();
+  d.setHours(h, m, 0, 0);
+  if (d.getTime() < Date.now() + 60e3) d.setDate(d.getDate() + 1);       // esa hora ya pasó hoy: es para mañana
+  const unix = Math.floor(d.getTime() / 1000);
+  const r = await fuente.ponerAlarma(CASILLA_ALARMA, unix);
+  if (!r.ok) return r.texto;
+  alarmas.alarma = { unix };
+  await guardarAlarmas();
+  return `La pulsera guardó la alarma para ${cuando(unix)}.`;
+}));
+
+$('temporizador-poner')?.addEventListener('click', () => ordenar(async () => {
+  const minutos = Number($('temporizador-min').value);
+  if (!Number.isInteger(minutos) || minutos < 1 || minutos > 720) return 'El temporizador va de 1 a 720 minutos.';
+  const unix = Math.floor(Date.now() / 1000) + minutos * 60;
+  const r = await fuente.ponerAlarma(CASILLA_TEMPORIZADOR, unix);
+  if (!r.ok) return r.texto;
+  alarmas.temporizador = { unix };
+  await guardarAlarmas();
+  return `La pulsera guardó el temporizador: vibra a las ${hora(unix * 1000)}.`;
+}));
+
+for (const [id, clave, casilla, nombre] of [['alarma-quitar', 'alarma', CASILLA_ALARMA, 'la alarma'], ['temporizador-quitar', 'temporizador', CASILLA_TEMPORIZADOR, 'el temporizador']]) {
+  $(id)?.addEventListener('click', () => ordenar(async () => {
+    const r = await fuente.quitarAlarma(casilla);
+    if (!r.ok) return r.texto;
+    alarmas[clave] = null;
+    await guardarAlarmas();
+    return `La pulsera borró ${nombre}.`;
+  }));
+}
+
+/** La pulsera avisa cuando una alarma suena y cuando deja de vibrar (en vivo o al bajar el historial). */
+function alAvisoDeLaPulsera(aviso) {
+  if (aviso.id === 57 && !(alarmas.sono > aviso.ts)) { alarmas.sono = aviso.ts; mensajeDeAlarma = null; }
+  else if (aviso.id === 100 && !(alarmas.fin && alarmas.fin.ts > aviso.ts)) alarmas.fin = { ts: aviso.ts, causa: aviso.causa };
+  else return;
+  guardarAlarmas();
+  if (vista === 'pulsera') pintarAlarma();
+}
 
 function pintarCandidatos(candidatos) {
   const ul = $('candidatos');
@@ -877,6 +995,7 @@ function escucharFuente() {
     if (vista === 'pulsera') pintarPulsera();
     if (vista === 'ahora') pintarAhora();
   });
+  fuente.addEventListener('aviso', (e) => alAvisoDeLaPulsera(e.detail));
   fuente.addEventListener('candidatos', (e) => { if (vista === 'pulsera' && lector && !lector.elegido) pintarCandidatos(e.detail.candidatos); });
   fuente.addEventListener('enlace', async (e) => {
     enlaceAbierto = e.detail.abierto;
@@ -955,6 +1074,7 @@ async function arrancar() {
     await nube.cargar();
     nube.addEventListener('estado', () => { if (vista === 'pulsera') pintarNube(); });
   }
+  await cargarAlarmas();
   escucharFuente();
   await cargar();
   if (DEMO) conectar();

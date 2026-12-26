@@ -168,6 +168,42 @@ async function correr() {
   await d.desconectar();
   d.almacen.cerrar();
 
+  // ── 8. Vibración, alarma y temporizador (el reloj de la pulsera simulada se adelanta a mano) ──
+  await borrarAlmacen(BASE);
+  let ahora8 = AHORA;
+  sim = new BluetoothSimulado({ dias: 0.1 / 24, ahora: () => ahora8 });
+  d = await Directo.crear({ bluetooth: sim, base: BASE });
+  const avisos = [];
+  d.addEventListener('aviso', (e) => avisos.push([e.detail.id, e.detail.enVivo, e.detail.ts / 1000]));
+  let sinConexion = null;
+  try { await d.vibrar(1); } catch (e) { sinConexion = e.message; }
+  igual([sinConexion, sim.vibraciones.length], ['Conecta la pulsera primero.', 0], 'Sin conexión no se manda ninguna orden');
+  await d.conectar();
+  await hasta(() => d.e.historial.fase === 'al-dia');
+  let orden = await d.vibrar(2);
+  igual([orden.ok, orden.estado, sim.vibraciones], [true, 5, [2]], 'Vibrar: la pulsera lo acepta, confirma que se reprodujo y le llegaron dos pulsos');
+  orden = await d.ponerAlarma(1, ahora8 + 120);
+  igual([orden.ok, (await d.leerAlarma(1)).unix, (await d.leerAlarma(2)).unix], [true, ahora8 + 120, null], 'Poner alarma: queda en su casilla y las demás siguen vacías');
+  orden = await d.ponerAlarma(2, ahora8 - 5);
+  igual([orden.ok, orden.texto], [false, 'La pulsera rechazó la orden (hora de alarma inválida).'], 'Una hora que ya pasó se rechaza, y se dice por qué');
+  orden = await d.quitarAlarma(1);
+  igual([orden.ok, (await d.leerAlarma(1)).unix], [true, null], 'Quitar alarma: la casilla queda vacía');
+  await d.ponerAlarma(1, ahora8 + 60);
+  ahora8 += 61;
+  anotar(await hasta(() => avisos.some(([id, vivo]) => id === w.EV_ALARMA_SONO && vivo), 3000), 'Con la app conectada, la pulsera avisa en vivo cuando suena la alarma');
+  igual((await d.leerAlarma(1)).unix, null, 'Después de sonar, la alarma se borra sola');
+  const temporizador = ahora8 + 300;
+  await d.ponerAlarma(2, temporizador);
+  await d.desconectar();
+  ahora8 += 600;                                  // pasan diez minutos sin teléfono
+  await pausa(700);
+  igual(sim.vibraciones, [2, 'alarma', 'alarma'], 'Sin teléfono conectado, la pulsera hace sonar el temporizador por su cuenta');
+  avisos.length = 0;
+  await d.conectar();
+  anotar(await hasta(() => avisos.some(([id, vivo, t]) => id === w.EV_ALARMA_SONO && !vivo && t === temporizador), 8000), 'Al volver a conectar, el historial cuenta que sonó y a qué hora');
+  await d.desconectar();
+  d.almacen.cerrar();
+
   await borrarAlmacen(BASE);
 }
 

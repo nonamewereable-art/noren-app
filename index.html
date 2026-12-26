@@ -261,6 +261,29 @@
       </div>
     </div>
 
+    <div class="tarjeta" id="tarjeta-alarma" hidden>
+      <div class="tarjeta-cabeza">
+        <h2>Alarma y temporizador <span class="etiqueta">en pruebas</span></h2>
+        <p class="nota" id="alarma-nota" role="status"></p>
+      </div>
+      <dl class="datos" id="alarma-datos"></dl>
+      <div class="campos" id="alarma-campos">
+        <label for="alarma-hora">Alarma a las
+          <input id="alarma-hora" type="time" value="07:00">
+        </label>
+        <label for="temporizador-min">Temporizador (minutos)
+          <input id="temporizador-min" type="number" inputmode="numeric" min="1" max="720" step="1" value="10">
+        </label>
+      </div>
+      <div class="acciones">
+        <button type="button" class="boton" id="alarma-poner">Poner alarma</button>
+        <button type="button" class="boton" id="temporizador-poner">Iniciar temporizador</button>
+        <button type="button" class="boton" id="vibrar-probar">Probar vibración</button>
+        <button type="button" class="boton secundario" id="alarma-quitar" hidden>Quitar alarma</button>
+        <button type="button" class="boton secundario" id="temporizador-quitar" hidden>Cancelar temporizador</button>
+      </div>
+    </div>
+
     <div class="tarjeta" id="tarjeta-candidatos" hidden>
       <div class="tarjeta-cabeza">
         <h2>Elige tu pulsera</h2>
@@ -373,6 +396,6 @@
   </form>
 </div>
 
-<script type="module" src="js/app.js?v=3"></script>
+<script type="module" src="js/app.js?v=4"></script>
 </body>
 </html>
