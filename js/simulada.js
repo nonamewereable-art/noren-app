@@ -4,7 +4,7 @@
 //
 // Se usa en las pruebas (pruebas/prueba-directo.html) y en el modo demostración (?demo=1).
 
-import * as w from './whoop5.js?v=20261225-2113';
+import * as w from './whoop5.js?v=20261225-2115';
 
 const ORIGEN = 1_700_000_000;        // de aquí se cuentan las «páginas» de la memoria
 const PAGINAS = 131072;

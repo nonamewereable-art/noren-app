@@ -4,7 +4,7 @@
 // Aquí no hay base de datos: solo las funciones que llenan un bloque y lo resumen por
 // minuto, para poder probarlas sin navegador (pruebas/probar-bloques.mjs).
 
-import { variabilidadPorTramos } from './metricas.js?v=20261225-2113';
+import { variabilidadPorTramos } from './metricas.js?v=20261225-2115';
 
 export const SEG_HORA = 3600;
 export const SIN_DATO = 0, DE_HISTORIAL = 1, EN_VIVO = 2;

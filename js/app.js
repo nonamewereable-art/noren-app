@@ -5,13 +5,13 @@
 //   directo  esta app habla con la pulsera por Bluetooth y guarda todo aquí (directo.js)
 //   puente   la computadora lee la pulsera y esta app le pregunta (puente.js)
 
-import { Puente, FaltaPin } from './puente.js?v=20261225-2113';
-import { Directo } from './directo.js?v=20261225-2113';
-import { crearGrafica, hora } from './grafica.js?v=20261225-2113';
-import { limpiar, variabilidad, mediana, resumen } from './metricas.js?v=20261225-2113';
-import { resumenDelDia, recuperacion, cargaDelDia, nivelDeCarga, AJUSTES_BASE, ZONAS } from './resumen.js?v=20261225-2113';
-import { Nube, fechaLocal, esDireccionDeGuion } from './nube.js?v=20261225-2113';
-import { versionEnUso, versionPublicada, direccionActualizada, textoDeVersion } from './version.js?v=20261225-2113';
+import { Puente, FaltaPin } from './puente.js?v=20261225-2115';
+import { Directo } from './directo.js?v=20261225-2115';
+import { crearGrafica, hora } from './grafica.js?v=20261225-2115';
+import { limpiar, variabilidad, mediana, resumen } from './metricas.js?v=20261225-2115';
+import { resumenDelDia, recuperacion, cargaDelDia, nivelDeCarga, AJUSTES_BASE, ZONAS } from './resumen.js?v=20261225-2115';
+import { Nube, fechaLocal, esDireccionDeGuion } from './nube.js?v=20261225-2115';
+import { versionEnUso, versionPublicada, direccionActualizada, textoDeVersion } from './version.js?v=20261225-2115';
 
 const $ = (id) => document.getElementById(id);
 const parametros = new URLSearchParams(location.search);
@@ -1077,7 +1077,7 @@ async function buscarPuente() {
 async function elegirFuente() {
   const confirmar = async (nombre) => confirm(`¿Leer «${nombre}»? Confirma que es tu pulsera y no la de otra persona.`);
   if (DEMO) {
-    const { BluetoothSimulado } = await import('./simulada.js?v=20261225-2113');
+    const { BluetoothSimulado } = await import('./simulada.js?v=20261225-2115');
     const simulada = new BluetoothSimulado({ dias: 5, porTramo: 600, pedazo: 4096, recordar: 'noren-demo-pulsera' });
     return Directo.crear({ bluetooth: simulada, base: 'noren-demo' });
   }
