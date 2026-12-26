@@ -7,9 +7,9 @@
 // Dónde funciona: Chrome y Edge (Android, Windows, Mac) y, en iPhone, la app Bluefy.
 // Safari no tiene Web Bluetooth.
 
-import * as w from './whoop5.js';
-import { abrirAlmacen } from './almacen.js';
-import { Historial, recuperar } from './historial.js';
+import * as w from './whoop5.js?v=20261225-2113';
+import { abrirAlmacen } from './almacen.js?v=20261225-2113';
+import { Historial, recuperar } from './historial.js?v=20261225-2113';
 
 const ENTRE_BAJADAS = 10 * 60e3;          // con la app abierta, cada cuánto se revisa el historial
 const ENTRE_VOLCADOS = 30e3;              // cada cuánto se guarda lo captado en vivo

@@ -144,6 +144,8 @@ main {
 
 .franja { font-size: 13px; text-align: center; color: var(--tinta-2); padding: 6px 10px; margin-bottom: 8px; border-radius: 10px; box-shadow: inset 0 0 0 1px var(--eje); }
 .franja[hidden], .tarjeta[hidden] { display: none; }
+.aviso-version { display: flex; align-items: center; justify-content: center; gap: 10px; flex-wrap: wrap; color: var(--tinta); }
+.aviso-version .boton { min-height: 36px; padding: 0 14px; font-size: 14px; }
 
 .conexion { display: grid; gap: 12px; margin-bottom: 12px; }
 .conexion .tarjeta-cabeza { margin-bottom: 0; }

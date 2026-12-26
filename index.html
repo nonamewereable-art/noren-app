@@ -15,7 +15,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="iconos/icono-180.png">
 <link rel="icon" type="image/png" href="iconos/icono-192.png">
-<link rel="stylesheet" href="estilos.css">
+<link rel="stylesheet" href="estilos.css?v=20261225-2113">
 </head>
 <body>
 
@@ -34,6 +34,10 @@
 <main id="principal">
 
   <p class="franja" id="franja-demo" hidden>Demostración: los datos son inventados por una pulsera simulada.</p>
+  <p class="franja aviso-version" id="franja-version" hidden>
+    <span>Hay una versión nueva de la app.</span>
+    <button type="button" class="boton" id="actualizar-franja">Actualizar</button>
+  </p>
 
   <!-- Solo en modo directo: conectar, emparejar y avance de la bajada -->
   <div class="tarjeta conexion" id="tarjeta-conectar" hidden>
@@ -350,6 +354,18 @@
       </div>
     </div>
 
+    <div class="tarjeta" id="tarjeta-version">
+      <div class="tarjeta-cabeza">
+        <h2>Versión de la app</h2>
+        <p class="nota" id="version-nota" role="status"></p>
+      </div>
+      <dl class="datos" id="version-datos"></dl>
+      <div class="acciones">
+        <button type="button" class="boton" id="version-buscar">Buscar actualización</button>
+        <button type="button" class="boton" id="version-actualizar" hidden>Actualizar ahora</button>
+      </div>
+    </div>
+
     <div class="tarjeta" id="tarjeta-modo" hidden>
       <div class="tarjeta-cabeza">
         <h2>De dónde lee la app</h2>
@@ -396,6 +412,6 @@
   </form>
 </div>
 
-<script type="module" src="js/app.js?v=4"></script>
+<script type="module" src="js/app.js?v=20261225-2113"></script>
 </body>
 </html>

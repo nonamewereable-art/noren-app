@@ -5,12 +5,13 @@
 //   directo  esta app habla con la pulsera por Bluetooth y guarda todo aquí (directo.js)
 //   puente   la computadora lee la pulsera y esta app le pregunta (puente.js)
 
-import { Puente, FaltaPin } from './puente.js';
-import { Directo } from './directo.js';
-import { crearGrafica, hora } from './grafica.js';
-import { limpiar, variabilidad, mediana, resumen } from './metricas.js';
-import { resumenDelDia, recuperacion, cargaDelDia, nivelDeCarga, AJUSTES_BASE, ZONAS } from './resumen.js';
-import { Nube, fechaLocal, esDireccionDeGuion } from './nube.js';
+import { Puente, FaltaPin } from './puente.js?v=20261225-2113';
+import { Directo } from './directo.js?v=20261225-2113';
+import { crearGrafica, hora } from './grafica.js?v=20261225-2113';
+import { limpiar, variabilidad, mediana, resumen } from './metricas.js?v=20261225-2113';
+import { resumenDelDia, recuperacion, cargaDelDia, nivelDeCarga, AJUSTES_BASE, ZONAS } from './resumen.js?v=20261225-2113';
+import { Nube, fechaLocal, esDireccionDeGuion } from './nube.js?v=20261225-2113';
+import { versionEnUso, versionPublicada, direccionActualizada, textoDeVersion } from './version.js?v=20261225-2113';
 
 const $ = (id) => document.getElementById(id);
 const parametros = new URLSearchParams(location.search);
@@ -646,6 +647,7 @@ async function pintarPulsera() {
   }
   pintarNube();
   pintarAlarma();
+  pintarVersion();
   if (directo && fuente.almacen) {
     const espacio = await fuente.almacen.espacio();
     if (espacio.usado != null) fila(t, 'Espacio usado en este aparato', megas(espacio.usado));
@@ -905,6 +907,56 @@ $('conectar-2').addEventListener('click', conectar);
 $('desconectar').addEventListener('click', async () => { await fuente.desconectar(); refrescarPulsera(); });
 $('bajar-ahora').addEventListener('click', () => fuente.bajarAhora());
 
+// ───────────────────────────── versión de la app ────────────────────────────
+// El navegador puede quedarse con una copia vieja de la app. Aquí se compara el sello con
+// que se cargó este código contra el de la versión publicada, y se ofrece traer la nueva.
+
+const VERSION = versionEnUso(import.meta.url);
+let versionNueva = null;        // el sello publicado, cuando no es el que está corriendo
+let notaDeVersion = null;
+let ultimaBusqueda = 0;
+
+async function buscarActualizacion(aMano = false) {
+  ultimaBusqueda = Date.now();
+  if (aMano) { notaDeVersion = 'Buscando…'; pintarVersion(); }
+  try {
+    const publicada = await versionPublicada();
+    versionNueva = publicada !== VERSION ? publicada : null;
+    notaDeVersion = !versionNueva && aMano ? 'Ya tienes la versión más reciente.' : null;
+  } catch (e) {
+    notaDeVersion = aMano ? `No se pudo comprobar (${e && e.message ? e.message : e}). Revisa tu conexión a internet.` : null;
+  }
+  pintarVersion();
+}
+
+function pintarVersion() {
+  const franja = $('franja-version');
+  if (!franja) return;            // página guardada de una versión anterior, sin esto
+  franja.hidden = !versionNueva;
+  const dl = $('version-datos');
+  dl.textContent = '';
+  fila(dl, 'En este aparato', textoDeVersion(VERSION));
+  if (versionNueva) fila(dl, 'Publicada', textoDeVersion(versionNueva));
+  $('version-nota').textContent = notaDeVersion || (versionNueva
+    ? 'Hay una versión nueva. Al actualizar, la app se recarga y hay que volver a tocar Conectar; lo guardado no se pierde.'
+    : 'La app se baja de internet al abrirla, pero el navegador a veces se queda con una copia anterior.');
+  $('version-actualizar').hidden = !versionNueva;
+}
+
+function actualizar() {
+  if (lector && lector.historial && lector.historial.fase === 'bajando') {
+    notaDeVersion = 'Espera a que termine la bajada del historial y vuelve a tocar Actualizar.';
+    pintarVersion();
+    if (vista !== 'pulsera') mostrarVista('pulsera');
+    return;
+  }
+  location.replace(direccionActualizada(location.href, versionNueva || String(Date.now())));
+}
+
+$('version-buscar')?.addEventListener('click', () => buscarActualizacion(true));
+$('version-actualizar')?.addEventListener('click', actualizar);
+$('actualizar-franja')?.addEventListener('click', actualizar);
+
 function pintarModo() {
   const tarjeta = $('tarjeta-modo');
   tarjeta.hidden = DEMO || !hayPuenteCerca;        // sin puente a la vista no hay nada que elegir
@@ -1025,7 +1077,7 @@ async function buscarPuente() {
 async function elegirFuente() {
   const confirmar = async (nombre) => confirm(`¿Leer «${nombre}»? Confirma que es tu pulsera y no la de otra persona.`);
   if (DEMO) {
-    const { BluetoothSimulado } = await import('./simulada.js');
+    const { BluetoothSimulado } = await import('./simulada.js?v=20261225-2113');
     const simulada = new BluetoothSimulado({ dias: 5, porTramo: 600, pedazo: 4096, recordar: 'noren-demo-pulsera' });
     return Directo.crear({ bluetooth: simulada, base: 'noren-demo' });
   }
@@ -1078,6 +1130,7 @@ async function arrancar() {
   escucharFuente();
   await cargar();
   if (DEMO) conectar();
+  buscarActualizacion();
 }
 
 setInterval(() => {
@@ -1098,6 +1151,7 @@ setInterval(() => {      // con puente, mientras se elige pulsera, la lista se r
 }, 4000);
 
 document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && Date.now() - ultimaBusqueda > 10 * 60e3) buscarActualizacion();      // al volver a la app
   if (document.hidden || !fuente || !$('capa-pin').hidden) return;
   fuente.escuchar();
   if (directo || enlaceAbierto) cargarRecientes().then(() => { if (vista === 'ahora') pintarAhora(); }).catch(() => {});

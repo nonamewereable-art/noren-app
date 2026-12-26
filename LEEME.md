@@ -66,6 +66,8 @@ pulsera es confiable, y los pasos no se han comparado con otra referencia.
 | `js/nube.js` | Copia en Google Drive: qué días faltan por subir y el envío al guion |
 | `nube/guion-drive.gs` | El guion de Google (Apps Script) que cada quien instala en su cuenta y guarda en su Drive |
 | `nube/guia.html` | Guía paso a paso para instalar el guion |
+| `js/version.js`, `version.json` | Qué versión está corriendo y cuál es la publicada («Buscar actualización») |
+| `publicar.ps1` | Prepara una publicación: copia al clon público, sella la versión y busca datos privados |
 
 ## Cómo guarda los datos el modo directo
 
@@ -149,6 +151,10 @@ node software\app-movil\pruebas\probar-resumen.mjs
 ```
 
 ```powershell
+node software\app-movil\pruebas\probar-version.mjs
+```
+
+```powershell
 node software\app-movil\pruebas\probar-guion.mjs
 ```
 
@@ -186,11 +192,23 @@ datos, puente ni configuración. Con `?demo=1` al final abre la demostración.
 Para volver a publicar después de un cambio, con el clon en `%USERPROFILE%\proyectos\noren-app`:
 
 ```powershell
-robocopy software\app-movil $env:USERPROFILE\proyectos\noren-app /MIR /XD .git __pycache__ /XF README.md .nojekyll
+powershell -File software\app-movil\publicar.ps1
 ```
 
-Luego, dentro del clon, `git add -A`, `git commit` y `git push`. GitHub tarda cerca de un
-minuto en actualizar la página. Antes de subir, revisar que no se haya colado ningún dato real.
+El script copia esta carpeta al clon, le pone a cada archivo un sello de versión (fecha y
+hora) en su dirección, escribe `version.json` y busca datos privados. No sube nada: después,
+dentro del clon, `git commit` y `git push`. GitHub tarda cerca de un minuto en actualizar.
+
+**Por qué el sello.** El navegador guarda copias de los archivos unos minutos (o más). Sin
+sello, tras publicar podía quedarse con unos módulos nuevos y otros viejos, y la app salía a
+medias (por ejemplo, sin la tarjeta de alarma). Con el sello, `index.html` pide
+`js/app.js?v=SELLO` y cada módulo importa a los demás con el mismo sello: una versión nueva
+son direcciones nuevas. En esta carpeta los archivos van sin sello; solo se sellan al publicar.
+
+**Buscar actualización.** Al abrir, y con el botón de la pestaña Pulsera, la app pide
+`version.json` (siempre sin copia) y lo compara con el sello con que se cargó. Si hay una
+versión nueva lo avisa arriba y «Actualizar» vuelve a pedir la página con `?v=SELLO`, que al
+ser una dirección nueva se baja de internet. Lo guardado en el aparato no se toca.
 
 ## Pendiente
 

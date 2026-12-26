@@ -12,7 +12,7 @@
 // Si la pulsera acepta el pedido pero no manda nada habiendo datos pendientes, el historial
 // está retenido (pasa en firmware reciente sin membresía); entonces solo queda el pulso en vivo.
 
-import * as w from './whoop5.js';
+import * as w from './whoop5.js?v=20261225-2113';
 
 const ESPERA_PRIMER_DATO = 25e3;     // sin que llegue nada tras pedir: retenido
 const ESPERA_SILENCIO = 30e3;        // silencio a media descarga: se corta y se sigue luego
