@@ -113,9 +113,23 @@ en vivo con intervalos y un tramo de 30 registros del historial, que quedó guar
 confirmar; el puente bajó después ese mismo tramo, así que la pulsera lo conservó. La app
 también se probó servida desde una subcarpeta, como queda en un sitio publicado.
 
+## Publicación
+
+La app está publicada con GitHub Pages desde un repositorio aparte, público y solo con esta
+carpeta: <https://nonamewereable-art.github.io/noren-app/> (repositorio `noren-app`). No lleva
+datos, puente ni configuración. Con `?demo=1` al final abre la demostración.
+
+Para volver a publicar después de un cambio, con el clon en `%USERPROFILE%\proyectos\noren-app`:
+
+```powershell
+robocopy software\app-movil $env:USERPROFILE\proyectos\noren-app /MIR /XD .git __pycache__ /XF README.md .nojekyll
+```
+
+Luego, dentro del clon, `git add -A`, `git commit` y `git push`. GitHub tarda cerca de un
+minuto en actualizar la página. Antes de subir, revisar que no se haya colado ningún dato real.
+
 ## Pendiente
 
-- Publicar la app en un sitio con HTTPS para abrirla en el iPhone con Bluefy.
 - Probarla en el iPhone con Bluefy: emparejamiento, bajada completa y si conserva lo guardado.
 - Validar sueño, recuperación, carga y pasos con noches reales.
 - Respaldo de lo guardado en el teléfono (hoy solo hay exportación por día).
