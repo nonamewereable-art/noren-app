@@ -5,13 +5,13 @@
 //   directo  esta app habla con la pulsera por Bluetooth y guarda todo aquí (directo.js)
 //   puente   la computadora lee la pulsera y esta app le pregunta (puente.js)
 
-import { Puente, FaltaPin } from './puente.js?v=20261225-2126';
-import { Directo } from './directo.js?v=20261225-2126';
-import { crearGrafica, hora } from './grafica.js?v=20261225-2126';
-import { limpiar, variabilidad, mediana, resumen } from './metricas.js?v=20261225-2126';
-import { resumenDelDia, recuperacion, cargaDelDia, nivelDeCarga, AJUSTES_BASE, ZONAS } from './resumen.js?v=20261225-2126';
-import { Nube, fechaLocal, esDireccionDeGuion } from './nube.js?v=20261225-2126';
-import { versionEnUso, versionPublicada, direccionActualizada, textoDeVersion } from './version.js?v=20261225-2126';
+import { Puente, FaltaPin } from './puente.js?v=20261226-1202';
+import { Directo } from './directo.js?v=20261226-1202';
+import { crearGrafica, hora } from './grafica.js?v=20261226-1202';
+import { limpiar, variabilidad, mediana, resumen } from './metricas.js?v=20261226-1202';
+import { resumenDelDia, recuperacion, cargaDelDia, nivelDeCarga, AJUSTES_BASE, ZONAS, VERSION_DEL_CALCULO } from './resumen.js?v=20261226-1202';
+import { Nube, fechaLocal, esDireccionDeGuion } from './nube.js?v=20261226-1202';
+import { versionEnUso, versionPublicada, direccionActualizada, textoDeVersion } from './version.js?v=20261226-1202';
 
 const $ = (id) => document.getElementById(id);
 const parametros = new URLSearchParams(location.search);
@@ -461,7 +461,7 @@ function pintarSueno(r) {
   fila(dl, 'Despertó', hora(s.fin));
   fila(dl, 'Dormido', horasYMinutos(s.dormidoMin));
   fila(dl, 'En cama', `${horasYMinutos(s.enCamaMin)} (${Math.round(s.eficiencia * 100)} % dormido)`);
-  fila(dl, 'Veces que despertó', num(s.despertares));
+  fila(dl, 'Despierto en la noche', s.despertares ? `${horasYMinutos(s.despiertoMin)}, en ${s.despertares === 1 ? '1 vez' : `${num(s.despertares)} veces`}` : 'nada');
   if (s.siestasMin) fila(dl, 'Siestas', horasYMinutos(s.siestasMin));
 }
 
@@ -1087,7 +1087,7 @@ async function buscarPuente() {
 async function elegirFuente() {
   const confirmar = async (nombre) => confirm(`¿Leer «${nombre}»? Confirma que es tu pulsera y no la de otra persona.`);
   if (DEMO) {
-    const { BluetoothSimulado } = await import('./simulada.js?v=20261225-2126');
+    const { BluetoothSimulado } = await import('./simulada.js?v=20261226-1202');
     const simulada = new BluetoothSimulado({ dias: 5, porTramo: 600, pedazo: 4096, recordar: 'noren-demo-pulsera' });
     return Directo.crear({ bluetooth: simulada, base: 'noren-demo' });
   }
@@ -1130,7 +1130,7 @@ async function arrancar() {
   // (salvo en desarrollo, donde se prueba contra un guion simulado en esta computadora).
   if (directo && !parametros.has('mirar') && (!DEMO || EN_ESTA_COMPU)) {
     nube = new Nube({
-      almacen: fuente.almacen, resumir: filasParaNube,
+      almacen: fuente.almacen, resumir: filasParaNube, calculo: VERSION_DEL_CALCULO,
       direccionValida: (u) => esDireccionDeGuion(u) || (EN_ESTA_COMPU && /^http:\/\/localhost:\d+\//.test(u)),
     });
     await nube.cargar();

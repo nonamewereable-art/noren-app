@@ -191,6 +191,16 @@ async function correr() {
   await otra.subir();
   igual((await estadoDelGuion()).envios.length - antes, 0, 'Y no vuelve a subir lo que ya estaba');
 
+  // ── 9b. Si cambian las fórmulas del resumen, la hoja se manda otra vez (una sola) ──
+  const conFormulaNueva = new Nube({ almacen, resumir, calculo: 2, ahora: () => AHORA * 1000, direccionValida: aceptar });
+  await conFormulaNueva.cargar();
+  antes = (await estadoDelGuion()).envios.length;
+  await conFormulaNueva.subir();
+  igual((await estadoDelGuion()).envios.slice(antes).map((x) => x.accion), ['filas'], 'Si cambió la forma de calcular, vuelve a mandar el resumen sin repetir los archivos');
+  antes = (await estadoDelGuion()).envios.length;
+  await conFormulaNueva.subir();
+  igual((await estadoDelGuion()).envios.length - antes, 0, 'Y lo manda una sola vez');
+
   // ── 10. La clave nunca viaja en la dirección ──
   const vistos = [];
   otra.pedir = async (url, o) => { vistos.push([url, o.method, o.credentials]); return pedirDeVerdad(url, o); };

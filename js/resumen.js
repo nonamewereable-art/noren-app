@@ -5,11 +5,14 @@
 //
 // Qué se calcula y cómo (lo mismo que explica la app en «Cómo se calcula»):
 //
-//   Sueño         La pulsera marca cada segundo como dormido o no. Un minuto cuenta como
-//                 dormido si lo estuvo al menos la mitad. El sueño principal es el periodo
-//                 con más minutos dormidos entre las 18:00 de la víspera y las 18:00 del día;
-//                 las pausas despierto de hasta 20 minutos quedan dentro.
-//                 El porcentaje es lo dormido contra lo que la persona dice necesitar.
+//   Sueño         La pulsera marca cada segundo con uno de cuatro estados: despierto, quieto,
+//                 dormido o despierto en la noche (se movió o se levantó; tarda al menos 15
+//                 minutos quieta en volver a marcar dormido). Un minuto cuenta como dormido
+//                 si lo estuvo al menos la mitad. Una noche va del primer minuto dormido al
+//                 último: los ratos despierto en la noche quedan dentro, duren lo que duren,
+//                 y también levantarse del todo hasta una hora. El sueño principal es la
+//                 noche con más minutos dormidos entre las 18:00 de la víspera y las 18:00
+//                 del día. El porcentaje es lo dormido contra lo que la persona dice necesitar.
 //   HRV nocturna  Mediana del RMSSD de los tramos de 5 minutos dentro del sueño principal.
 //   Pulso en reposo  El promedio más bajo de 5 minutos seguidos dentro del sueño principal.
 //   Recuperación  Compara la noche con las noches anteriores (hasta 14): HRV (60 %), pulso
@@ -22,7 +25,9 @@
 export const AJUSTES_BASE = { pulsoMaximo: 185, horasDeSueno: 8 };
 export const NOCHES_PARA_CALIBRAR = 3;
 const HORA = 3600e3;
-const PAUSA_MAXIMA_MIN = 20;        // despierto hasta este tiempo sigue siendo el mismo sueño
+// Súbela cuando cambie una fórmula: la copia en Drive vuelve a mandar los resúmenes de los días recientes.
+export const VERSION_DEL_CALCULO = 2;
+const FUERA_MAXIMO_MIN = 60;        // levantado del todo hasta este tiempo, y de vuelta a dormir, sigue siendo la misma noche
 const SUENO_MINIMO_MIN = 60;        // menos que esto no cuenta como noche
 const SIESTA_MINIMA_MIN = 20;
 
@@ -50,17 +55,29 @@ const desviacion = (v) => {
 };
 const acotar = (v, a, b) => Math.max(a, Math.min(b, v));
 
-/** Periodos de sueño en los minutos [a, b) de `m` (resumen por minuto). */
+/**
+ * Periodos de sueño en los minutos [a, b) de `m` (resumen por minuto).
+ *
+ * La pulsera pasa de dormido a «despierto en la noche» cuando la persona se mueve o se
+ * levanta, y solo vuelve a marcar dormido tras 15 minutos quieta. Esos ratos (`m.lev`)
+ * no terminan la noche por largos que sean: la termina que la pulsera marque despierto
+ * del todo (o que falten datos) por más de FUERA_MAXIMO_MIN.
+ */
 export function periodosDeSueno(m, a, b) {
   const periodos = [];
-  let actual = null, pausa = 0;
+  let actual = null, pausa = 0, fuera = 0;
   for (let i = a; i < b; i++) {
     const dormido = m.dorm[i] >= 30;
     if (dormido) {
       if (!actual) actual = { inicio: i, fin: i + 1, dormido: 0, despertares: 0 };
       else if (pausa) actual.despertares++;
-      actual.dormido++; actual.fin = i + 1; pausa = 0;
-    } else if (actual && ++pausa > PAUSA_MAXIMA_MIN) { periodos.push(actual); actual = null; pausa = 0; }
+      actual.dormido++; actual.fin = i + 1; pausa = 0; fuera = 0;
+    } else if (actual) {
+      pausa++;
+      const enLaNoche = m.lev && m.dorm[i] + m.lev[i] >= 30;
+      fuera = enLaNoche ? 0 : fuera + 1;
+      if (fuera > FUERA_MAXIMO_MIN) { periodos.push(actual); actual = null; pausa = 0; fuera = 0; }
+    }
   }
   if (actual) periodos.push(actual);
   return periodos;
@@ -127,7 +144,7 @@ export async function resumenDelDia(fuente, dia, ajustes = AJUSTES_BASE, reposoP
     const enCama = principal.fin - principal.inicio;
     r.sueno = {
       inicio: m.t0 + principal.inicio * 60000, fin: m.t0 + principal.fin * 60000,
-      dormidoMin: principal.dormido, enCamaMin: enCama,
+      dormidoMin: principal.dormido, enCamaMin: enCama, despiertoMin: enCama - principal.dormido,
       eficiencia: principal.dormido / enCama, despertares: principal.despertares,
       siestasMin: periodos.filter((p) => p !== principal && p.dormido >= SIESTA_MINIMA_MIN).reduce((n, p) => n + p.dormido, 0),
       necesidadMin, pct: Math.min(100, Math.round((100 * principal.dormido) / necesidadMin)),

@@ -44,9 +44,12 @@ entregarle historial a la computadora, y al revés.
   y prueba de vibración.
 
 Sueño, recuperación y carga son **estimaciones propias**, no las de WHOOP. Cómo se calculan
-está al inicio de `js/resumen.js` y en la propia app («Cómo se calcula»). Falta validarlas:
-todavía no hay una noche real bajada, así que no se sabe si la marca de «dormido» de la
-pulsera es confiable, y los pasos no se han comparado con otra referencia.
+está al inicio de `js/resumen.js` y en la propia app («Cómo se calcula»). El sueño sale de la
+marca de la propia pulsera (despierto, quieto, dormido, despierto en la noche; sección 10 de
+`docs/investigacion/whoop-5-protocolo.md`). Con la primera noche real (26 dic 2026) se corrigió
+un error: un rato largo «despierto en la noche» partía la noche en dos y la app mostraba
+menos de la mitad de lo dormido. Falta validarlas con más noches y contra otra referencia;
+los pasos tampoco se han comparado.
 
 ## Archivos
 

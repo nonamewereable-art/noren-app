@@ -46,12 +46,14 @@ function nombreDeCrudo(fila) {
 export class Nube extends EventTarget {
   /**
    * `almacen`: el de este aparato. `resumir(dias)`: devuelve {hoja, encabezados, filas} con
-   * el resumen de esos días (medianoches locales). `pedir`: fetch. `direccionValida`: qué
-   * direcciones se aceptan (las pruebas usan un guion simulado en esta computadora).
+   * el resumen de esos días (medianoches locales). `calculo`: versión de las fórmulas del
+   * resumen; cuando cambia, los renglones de los días recientes se mandan otra vez.
+   * `pedir`: fetch. `direccionValida`: qué direcciones se aceptan (las pruebas usan un
+   * guion simulado en esta computadora).
    */
-  constructor({ almacen, resumir = null, pedir = (...a) => fetch(...a), ahora = Date.now, direccionValida = esDireccionDeGuion }) {
+  constructor({ almacen, resumir = null, calculo = null, pedir = (...a) => fetch(...a), ahora = Date.now, direccionValida = esDireccionDeGuion }) {
     super();
-    Object.assign(this, { almacen, resumir, pedir, ahora, direccionValida });
+    Object.assign(this, { almacen, resumir, calculo, pedir, ahora, direccionValida });
     this.config = null;
     this.enCurso = null;
     this.e = { fase: 'sin-configurar', detalle: null, ultima: null, dias: 0, hechos: 0, total: 0, carpetaUrl: null, libroUrl: null, conCrudo: true, crudoBytes: 0, parte: null };
@@ -170,6 +172,8 @@ export class Nube extends EventTarget {
     try {
       const pendientes = await this._pendientes();
       this._cambiar({ total: pendientes.length });
+      // Si cambiaron las fórmulas del resumen, lo ya subido a la hoja quedó calculado a la antigua.
+      if (this.calculo != null && config.calculo !== this.calculo && Object.keys(config.subido).length) config.filasPendientes = true;
       for (const p of pendientes) {
         const contenido = await this.almacen.csv('segundos', p.d, otroDia(p.d, 1));
         await this._llamar(config, { accion: 'archivo', subcarpeta: 'segundos', nombre: `${p.fecha}.csv`, contenido });
@@ -189,6 +193,7 @@ export class Nube extends EventTarget {
         if (this.config !== config) return false;
       }
       config.filasPendientes = false;
+      if (this.calculo != null) config.calculo = this.calculo;
       await this.almacen.poner('nube', config);
 
       // Los registros completos, tal como llegaron de la pulsera: cada tramo se sube una sola

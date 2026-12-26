@@ -44,9 +44,12 @@ for (const [k, d] of dias.entries()) {
   assert.ok(acostada.getHours() === 23 || acostada.getHours() === 0, `día ${k}: se durmió a las ${acostada.getHours()}`);
   assert.ok(levantada.getHours() === 6 || levantada.getHours() === 7, `día ${k}: despertó a las ${levantada.getHours()}`);
   assert.equal(d.sueno.pct, Math.min(100, Math.round(d.sueno.dormidoMin / 4.8)));
-  assert.ok(d.sueno.eficiencia > 0.95 && d.sueno.eficiencia <= 1);
-  // En la simulada, las noches impares (por número de día) tienen un desvelo de unos minutos a las 3:06.
+  assert.ok(d.sueno.eficiencia > 0.93 && d.sueno.eficiencia <= 1);
+  // En la simulada, las noches impares (por número de día) tienen un desvelo de unos minutos a las 3:06,
+  // y la pulsera tarda otros 15 minutos en volver a marcar dormido: 21 minutos «despierto en la noche».
   assert.ok(d.sueno.despertares <= 1);
+  assert.equal(d.sueno.despiertoMin, d.sueno.enCamaMin - d.sueno.dormidoMin);
+  assert.ok(d.sueno.despertares ? d.sueno.despiertoMin >= 20 && d.sueno.despiertoMin <= 22 : d.sueno.despiertoMin === 0, `día ${k}: ${d.sueno.despiertoMin} min despierto`);
   assert.ok(d.noche.hrv > 15 && d.noche.hrv < 90, `día ${k}: HRV ${d.noche.hrv}`);
   assert.ok(d.noche.pulsoReposo > 42 && d.noche.pulsoReposo < 58, `día ${k}: reposo ${d.noche.pulsoReposo}`);
   assert.ok(d.noche.temp > 32.8 && d.noche.temp < 34.2);
@@ -55,12 +58,27 @@ for (const [k, d] of dias.entries()) {
 assert.ok(dias.some((d) => d.sueno.despertares === 1) && dias.some((d) => d.sueno.despertares === 0));
 console.log('sueño: periodo principal, duración, despertares y medidas de la noche');
 
-// Un desvelo largo parte la noche en dos periodos; uno corto no.
-const falso = { dorm: new Uint8Array(600) };
-falso.dorm.fill(60, 0, 200); falso.dorm.fill(60, 215, 400); falso.dorm.fill(60, 430, 600);
+// Levantarse del todo menos de una hora no parte la noche; más de una hora, sí.
+const falso = { dorm: new Uint8Array(600), lev: new Uint8Array(600) };
+falso.dorm.fill(60, 0, 200); falso.dorm.fill(60, 230, 400); falso.dorm.fill(60, 470, 600);
 const p = periodosDeSueno(falso, 0, 600);
-assert.deepEqual(p.map((x) => [x.inicio, x.fin, x.dormido, x.despertares]), [[0, 400, 385, 1], [430, 600, 170, 0]]);
-console.log('sueño: las pausas cortas quedan dentro y las largas separan');
+assert.deepEqual(p.map((x) => [x.inicio, x.fin, x.dormido, x.despertares]), [[0, 400, 370, 1], [470, 600, 130, 0]]);
+// Lo mismo si el resumen no trae la marca «despierto en la noche».
+assert.deepEqual(periodosDeSueno({ dorm: falso.dorm }, 0, 600).map((x) => [x.inicio, x.fin]), [[0, 400], [470, 600]]);
+console.log('sueño: levantarse menos de una hora queda dentro y más de una hora separa');
+
+// Los ratos «despierto en la noche» no parten la noche, duren lo que duren. Es la forma de
+// la noche que destapó el error (uno de 25 minutos la partía): dormido, 15 minutos despierto,
+// dormido, 25, dormido, 90, dormido, 15, dormido, 10 al levantarse y despierto del todo.
+const tramos = [[2, 40], [3, 15], [2, 200], [3, 25], [2, 200], [3, 90], [2, 90], [3, 15], [2, 50], [3, 10], [0, 30]];
+const larga = { dorm: new Uint8Array(900), lev: new Uint8Array(900) };
+let minuto = 20;                                          // 20 minutos despierto antes de dormir
+for (const [estado, minutos] of tramos) {
+  if (estado) (estado === 2 ? larga.dorm : larga.lev).fill(60, minuto, minuto + minutos);
+  minuto += minutos;
+}
+assert.deepEqual(periodosDeSueno(larga, 0, 900).map((x) => [x.inicio, x.fin, x.dormido, x.despertares]), [[20, 745, 580, 4]]);
+console.log('sueño: los ratos despierto en la noche quedan dentro de una sola noche');
 
 // ── Carga: los días con entrenamiento (cada dos días) cargan mucho más ──
 const cargas = dias.map((d) => d.carga.valor);

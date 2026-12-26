@@ -4,7 +4,7 @@
 //
 // Se usa en las pruebas (pruebas/prueba-directo.html) y en el modo demostración (?demo=1).
 
-import * as w from './whoop5.js?v=20261225-2126';
+import * as w from './whoop5.js?v=20261226-1202';
 
 const ORIGEN = 1_700_000_000;        // de aquí se cuentan las «páginas» de la memoria
 const PAGINAS = 131072;
@@ -31,12 +31,19 @@ export function fisiologia(t) {
   const despierta = 6.5 + azar(noche * 13) * 1.25;                      // entre 06:30 y 07:45
   const enCama = hora >= 12 ? hora >= seDuerme : (hora + 24 >= seDuerme && hora < despierta);
   const desvelo = noche % 2 === 1 && hora >= 3.1 && hora < 3.2;         // unos minutos despierto
+  // Como la pulsera real: tras moverse marca «despierto en la noche» (3) y tarda 15 minutos
+  // quieta en volver a marcar dormido; antes de dormir pasa unos 11 minutos en «quieto» (1),
+  // y al levantarse sigue unos 10 minutos en 3 antes de marcar despierto (0).
+  const marcaDespierto = noche % 2 === 1 && hora >= 3.1 && hora < 3.45;
+  const horaDeNoche = hora >= 12 ? hora : hora + 24;
+  const quieto = horaDeNoche >= seDuerme - 0.19 && horaDeNoche < seDuerme;
+  const recienLevantado = hora < 12 && hora >= despierta && hora < despierta + 0.17;
   if (enCama && !desvelo) {
     const pulso = Math.round(52 + (azar(noche * 31) - 0.5) * 6 + 4 * Math.sin(t / 2400) + ruido * 2);
     const amplitud = 25 + azar(noche * 17) * 35;                        // respiración: sube y baja el intervalo
     const rr = Math.round(60000 / pulso + amplitud * Math.sin((2 * Math.PI * t) / 4) + ruido * 12);
     return { pulso, rr: [rr], movimiento: 0.002 + Math.abs(ruido) * 0.004, pasos: 0, actividad: 0,
-      temp: 33.4 + (azar(noche * 5) - 0.5) * 0.6 + 0.3 * Math.sin(t / 5000), estado: 2 };
+      temp: 33.4 + (azar(noche * 5) - 0.5) * 0.6 + 0.3 * Math.sin(t / 5000), estado: marcaDespierto ? 3 : 2 };
   }
 
   const entrena = dia % 2 === 0 && hora >= 18 && hora < 18.75;
@@ -58,7 +65,7 @@ export function fisiologia(t) {
     rr.push(Math.round(60000 / pulso + 15 * Math.sin((2 * Math.PI * t) / 4) + ruido * 10));
     if (pulso >= 110) rr.push(Math.round(60000 / pulso + ruido * 8));
   }
-  return { pulso, rr, movimiento, pasos, actividad, temp: 31.2 + 0.5 * Math.sin(t / 3000), estado: desvelo ? 0 : (actividad ? 0 : 0) };
+  return { pulso, rr, movimiento, pasos, actividad, temp: 31.2 + 0.5 * Math.sin(t / 3000), estado: desvelo || recienLevantado ? 3 : quieto ? 1 : 0 };
 }
 
 function respuesta(secuencia, comando, origen, resultado, carga = new Uint8Array(0)) {

@@ -36,7 +36,9 @@ export const META_INICIO = 1, META_FIN = 2, META_COMPLETO = 3;
 
 export const DISPOSICION_SEGUNDO = 18;      // registro de historial de uno por segundo («R18»)
 export const LARGO_REGISTRO = 124;
-export const ESTADOS = { 0: 'despierto', 1: 'quieto', 2: 'dormido', 3: 'levantado' };
+// La marca de sueño de la pulsera. Su programa llama a estos estados WAKE, STILL, SLEEP y UP;
+// el último es que se movió o se levantó a media noche (dura al menos 15 minutos).
+export const ESTADOS = { 0: 'despierto', 1: 'quieto', 2: 'dormido', 3: 'despierto en la noche' };
 
 /** CRC16-Modbus: reflejado, polinomio 0xA001, inicio 0xFFFF. */
 export function crc16(datos, desde = 0, hasta = datos.length) {

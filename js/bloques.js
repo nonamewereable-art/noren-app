@@ -4,7 +4,7 @@
 // Aquí no hay base de datos: solo las funciones que llenan un bloque y lo resumen por
 // minuto, para poder probarlas sin navegador (pruebas/probar-bloques.mjs).
 
-import { variabilidadPorTramos } from './metricas.js?v=20261225-2126';
+import { variabilidadPorTramos } from './metricas.js?v=20261226-1202';
 
 export const SEG_HORA = 3600;
 export const SIN_DATO = 0, DE_HISTORIAL = 1, EN_VIVO = 2;
@@ -20,7 +20,7 @@ export function bloqueVacio(h) {
     mov: new Float32Array(SEG_HORA),       // aceleración dinámica, g
     pasos: new Uint16Array(SEG_HORA),      // contador de la pulsera
     act: new Uint8Array(SEG_HORA),         // 0 quieto, 1 caminar, 2 correr, 255 nada
-    est: new Uint8Array(SEG_HORA),         // 0 despierto, 1 quieto, 2 dormido, 3 levantado
+    est: new Uint8Array(SEG_HORA),         // 0 despierto, 1 quieto, 2 dormido, 3 despierto en la noche
     rrS: new Uint16Array(0),               // segundo (dentro de la hora) de cada intervalo RR
     rrMs: new Uint16Array(0),              // duración de cada intervalo, ms
   };
