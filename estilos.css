@@ -199,7 +199,10 @@ main {
 .campos .secreto { -webkit-text-security: disc; }
 .campos[hidden], .acciones[hidden] { display: none; }
 .datos:empty { display: none; }
-#nube-datos:not(:empty) ~ .campos, #nube-datos:not(:empty) ~ .acciones { margin-top: 14px; }
+#nube-datos:not(:empty) ~ .campos, #nube-datos:not(:empty) ~ .acciones, #nube-datos:not(:empty) ~ .casilla { margin-top: 14px; }
+.casilla { display: flex; align-items: flex-start; gap: 10px; font-size: 14px; color: var(--tinta); cursor: pointer; }
+.casilla[hidden] { display: none; }
+.casilla input { width: 22px; height: 22px; margin: 0; flex: none; accent-color: var(--acento); }
 .boton:disabled { opacity: .5; cursor: default; }
 
 body[data-fuente="directo"] [data-modo="puente"], body[data-fuente="puente"] [data-modo="directo"] { display: none; }

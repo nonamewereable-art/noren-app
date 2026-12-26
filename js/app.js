@@ -682,7 +682,9 @@ async function filasParaNube(dias) {
 
 function textoNube(e) {
   switch (e.fase) {
-    case 'subiendo': return e.total ? `Subiendo ${Math.min(e.hechos + 1, e.total)} de ${e.total}…` : 'Revisando…';
+    case 'subiendo':
+      if (e.parte === 'crudo') return 'Subiendo los registros completos…';
+      return e.total ? `Subiendo el día ${Math.min(e.hechos + 1, e.total)} de ${e.total}…` : 'Revisando…';
     case 'al-dia': return 'Al día';
     case 'error': return 'No se pudo subir';
     default: return 'Lista; todavía no sube nada';
@@ -705,10 +707,13 @@ function pintarNube() {
     fila(dl, 'Estado', textoNube(e));
     if (e.ultima) fila(dl, 'Última subida', fechaYHora(e.ultima));
     fila(dl, 'Días en Drive', num(e.dias));
+    if (e.conCrudo || e.crudoBytes) fila(dl, 'Registros completos', e.crudoBytes ? `${megas(e.crudoBytes)} en Drive` : 'Aún nada');
     if (e.fase === 'error' && e.detalle) nota = e.detalle;
   }
   if (errorDeNube) nota = errorDeNube;
   $('nube-nota').textContent = nota;
+  const casilla = $('nube-crudo-caja');
+  if (casilla) { casilla.hidden = !lista; $('nube-crudo').checked = e.conCrudo; }
   $('nube-subir').disabled = e.fase === 'subiendo';
   for (const [id, url] of [['nube-abrir', e.carpetaUrl], ['nube-hoja', e.libroUrl]]) {
     $(id).hidden = !url;
@@ -733,6 +738,10 @@ $('nube-form')?.addEventListener('submit', async (evento) => {
   pintarNube();
 });
 $('nube-subir')?.addEventListener('click', () => { errorDeNube = null; nube.subir(); });
+$('nube-crudo')?.addEventListener('change', async (evento) => {
+  await nube.ponerCrudo(evento.target.checked);
+  if (evento.target.checked) nube.subir();
+});
 $('nube-quitar')?.addEventListener('click', async () => {
   if (!confirm('¿Dejar de subir a Drive? Lo que ya está en tu Drive se queda ahí.')) return;
   errorDeNube = null;

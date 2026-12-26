@@ -95,6 +95,28 @@ export class Almacen {
     return filas.filter(Boolean);
   }
 
+  /**
+   * Tramos crudos con número mayor que `n`, en orden, hasta juntar `maxBytes` (al menos uno,
+   * aunque él solo pese más). Es lo que se copia a la nube sin decodificar.
+   */
+  crudoDespuesDe(n, maxBytes) {
+    return new Promise((ok, mal) => {
+      const filas = [];
+      let bytes = 0;
+      const req = this.tx('crudo').objectStore('crudo').openCursor(IDBKeyRange.lowerBound(n, true));
+      req.onerror = () => mal(req.error);
+      req.onsuccess = () => {
+        const cursor = req.result;
+        if (!cursor) { ok(filas); return; }
+        const tamano = cursor.value.bytes.byteLength;
+        if (filas.length && bytes + tamano > maxBytes) { ok(filas); return; }
+        filas.push(cursor.value);
+        bytes += tamano;
+        cursor.continue();
+      };
+    });
+  }
+
   /** Aplica `cambiar(bloque)` a cada hora indicada y rehace resúmenes y totales, todo en una transacción. */
   async _mezclar(porHora, aplicar, extra = null) {
     const tx = this.tx(['hora', 'hmin', 'evento', 'porIntegrar', 'meta'], 'readwrite');

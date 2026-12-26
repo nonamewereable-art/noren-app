@@ -85,6 +85,10 @@ una vez en su propia cuenta (`nube/guia.html`). El guion crea en su Drive:
 - `NOREN datos/segundos/AAAA-MM-DD.csv`: un archivo por día, un renglón por segundo (pulso,
   intervalos RR, temperatura, pasos, actividad, estado, movimiento). Cerca de 4 MB por día.
 - `NOREN resumen diario`: hoja de cálculo con un renglón por día (lo de la pantalla Resumen).
+- `NOREN datos/crudo/AAAA-MM-DD_HHMMSS_nNNNNNNN.bin`: los registros completos, tal como los
+  manda la pulsera (tramas del protocolo, una tras otra, con los campos que la app todavía
+  no decodifica). Unos 11 MB por día, en archivos de hasta 4 MB; cada tramo se sube una sola
+  vez y nunca se reemplaza. Se puede apagar con la casilla de la tarjeta.
 
 Cómo funciona:
 
@@ -93,9 +97,10 @@ Cómo funciona:
   El archivo de un día se reemplaza completo.
 - La dirección del guion y la clave se guardan solo en el aparato y viajan en el cuerpo del
   envío. La clave está escrita en la copia del guion de cada persona, no en este código.
-- El guion solo escribe en su carpeta y su hoja; nunca devuelve contenido del Drive. Acepta
-  también archivos `.bin` en base64, pensados para subir más adelante los registros tal como
-  los manda la pulsera, sin tener que volver a implementarlo.
+- El guion solo escribe en su carpeta y su hoja; nunca devuelve contenido del Drive.
+- Si el navegador no logra leer la respuesta del guion, la app prueba si al menos llega a él:
+  así distingue «sin internet» de «el guion pide iniciar sesión», que es lo que pasa cuando
+  al implementarlo no quedó «Cualquier usuario» en quién tiene acceso.
 - Si se cambia el guion hay que implementarlo como versión nueva (la guía dice cómo).
 
 ## Probar en la computadora
@@ -136,7 +141,7 @@ desde la app se prueba en el navegador con ese mismo guion servido en esta compu
 node software\app-movil\pruebas\guion-simulado.mjs
 ```
 
-y luego `http://localhost:8770/pruebas/prueba-nube.html` (38 comprobaciones). Con el guion
+y luego `http://localhost:8770/pruebas/prueba-nube.html` (45 comprobaciones). Con el guion
 simulado encendido, la tarjeta «Copia en Google Drive» de `http://localhost:8770/?demo=1`
 acepta su dirección (`http://localhost:8772/macros/s/prueba/exec`) y su clave de prueba.
 
@@ -176,6 +181,5 @@ minuto en actualizar la página. Antes de subir, revisar que no se haya colado n
 - Probar la copia a Drive con un guion de verdad y desde Bluefy (hasta ahora, solo contra el
   guion simulado en la computadora).
 - Volver a cargar en la app lo que está en Drive, por si se pierde lo guardado en el teléfono.
-- Subir también los registros sin decodificar (el guion ya los acepta).
 - App nativa para iPhone si hace falta sincronizar en segundo plano (ver sección 8 del
   documento del protocolo).

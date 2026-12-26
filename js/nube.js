@@ -9,6 +9,7 @@
 // la copia, no el único lugar.
 
 const DIAS_RECIENTES = 16;        // estos se revisan siempre; los más viejos, solo si nunca se subieron
+const BYTES_POR_ARCHIVO = 4 * 1024 * 1024;     // los registros completos se suben en archivos de hasta 4 MB
 const URL_DE_GUION = /^https:\/\/script\.google\.com\/(?:a\/macros\/[^/]+|macros)\/s\/[\w-]+\/exec$/;
 
 const MENSAJES = {
@@ -30,6 +31,18 @@ export function fechaLocal(ms) {
 
 export const esDireccionDeGuion = (u) => URL_DE_GUION.test(u);
 
+function aBase64(bytes) {
+  let texto = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) texto += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  return btoa(texto);
+}
+
+/** Nombre de un archivo de registros completos: cuándo empieza (hora local) y su número de tramo. */
+function nombreDeCrudo(fila) {
+  const d = new Date(fila.desde != null ? fila.desde * 1000 : fila.t);
+  return `${fechaLocal(d.getTime())}_${dos(d.getHours())}${dos(d.getMinutes())}${dos(d.getSeconds())}_n${String(fila.n).padStart(7, '0')}.bin`;
+}
+
 export class Nube extends EventTarget {
   /**
    * `almacen`: el de este aparato. `resumir(dias)`: devuelve {hoja, encabezados, filas} con
@@ -41,7 +54,7 @@ export class Nube extends EventTarget {
     Object.assign(this, { almacen, resumir, pedir, ahora, direccionValida });
     this.config = null;
     this.enCurso = null;
-    this.e = { fase: 'sin-configurar', detalle: null, ultima: null, dias: 0, hechos: 0, total: 0, carpetaUrl: null, libroUrl: null };
+    this.e = { fase: 'sin-configurar', detalle: null, ultima: null, dias: 0, hechos: 0, total: 0, carpetaUrl: null, libroUrl: null, conCrudo: true, crudoBytes: 0, parte: null };
   }
 
   get configurada() { return Boolean(this.config); }
@@ -55,8 +68,17 @@ export class Nube extends EventTarget {
   _alDia() {
     const c = this.config;
     Object.assign(this.e, c
-      ? { fase: c.ultima ? 'al-dia' : 'lista', detalle: null, ultima: c.ultima || null, dias: Object.keys(c.subido).length, carpetaUrl: c.carpetaUrl, libroUrl: c.libroUrl }
-      : { fase: 'sin-configurar', detalle: null, ultima: null, dias: 0, hechos: 0, total: 0, carpetaUrl: null, libroUrl: null });
+      ? { fase: c.ultima ? 'al-dia' : 'lista', detalle: null, ultima: c.ultima || null, dias: Object.keys(c.subido).length, carpetaUrl: c.carpetaUrl, libroUrl: c.libroUrl,
+        conCrudo: c.crudo !== false, crudoBytes: c.crudoBytes || 0, parte: null }
+      : { fase: 'sin-configurar', detalle: null, ultima: null, dias: 0, hechos: 0, total: 0, carpetaUrl: null, libroUrl: null, conCrudo: true, crudoBytes: 0, parte: null });
+  }
+
+  /** Subir o no los registros completos, tal como los manda la pulsera (unos 11 MB por día). */
+  async ponerCrudo(si) {
+    if (!this.config) return;
+    this.config.crudo = Boolean(si);
+    await this.almacen.poner('nube', this.config);
+    this._cambiar({ conCrudo: this.config.crudo });
   }
 
   _cambiar(cambios) {
@@ -73,7 +95,15 @@ export class Nube extends EventTarget {
         redirect: 'follow', credentials: 'omit', cache: 'no-store',
       });
     } catch (e) {
-      throw new Error(`No hubo respuesta del guion (${e && e.message ? e.message : e}). Revisa tu conexión a internet.`);
+      // El navegador no dice por qué falló. Se pregunta otra vez sin pedir permiso de lectura:
+      // si eso sí llega, hay internet y el guion existe, pero no deja leer su respuesta, que
+      // es lo que pasa cuando pide iniciar sesión (no quedó abierto a «Cualquier usuario»).
+      const detalle = e && e.message ? e.message : String(e);
+      let llega = false;
+      try { await this.pedir(url, { method: 'GET', mode: 'no-cors', credentials: 'omit', cache: 'no-store' }); llega = true; } catch { /* tampoco */ }
+      throw new Error(llega
+        ? `El guion está ahí, pero no dejó leer su respuesta (${detalle}). Casi siempre es porque en «Quién tiene acceso» no quedó «Cualquier usuario». En el editor del guion: Implementar → Gestionar implementaciones → lápiz → Quién tiene acceso: Cualquier usuario → Versión: Nueva versión → Implementar. Para comprobarlo, abre la dirección en una ventana privada del navegador: debe mostrar {"ok":true…}.`
+        : `No hubo respuesta del guion (${detalle}). Revisa tu conexión a internet y que la dirección esté completa.`);
     }
     let datos = null;
     try { datos = JSON.parse(await r.text()); } catch { /* no respondió JSON */ }
@@ -94,7 +124,7 @@ export class Nube extends EventTarget {
     if (!this.direccionValida(url)) throw new Error('Esa no parece la dirección de un guion de Google: empieza con https://script.google.com/ y termina en /exec.');
     if (clave.length < 12) throw new Error('La clave tiene 12 caracteres o más: es la misma que escribiste en el guion.');
     const r = await this._llamar({ url, clave }, { accion: 'probar' });
-    this.config = { url, clave, carpetaUrl: soloHttps(r.carpetaUrl), libroUrl: soloHttps(r.libroUrl), subido: {}, filasPendientes: false, ultima: null };
+    this.config = { url, clave, carpetaUrl: soloHttps(r.carpetaUrl), libroUrl: soloHttps(r.libroUrl), subido: {}, filasPendientes: false, ultima: null, crudo: true, crudoHasta: 0, crudoBytes: 0 };
     await this.almacen.poner('nube', this.config);
     this._alDia();
     this._cambiar({});
@@ -136,7 +166,7 @@ export class Nube extends EventTarget {
 
   async _subir() {
     const config = this.config;
-    this._cambiar({ fase: 'subiendo', detalle: null, hechos: 0, total: 0 });
+    this._cambiar({ fase: 'subiendo', detalle: null, hechos: 0, total: 0, parte: 'dias' });
     try {
       const pendientes = await this._pendientes();
       this._cambiar({ total: pendientes.length });
@@ -159,12 +189,32 @@ export class Nube extends EventTarget {
         if (this.config !== config) return false;
       }
       config.filasPendientes = false;
+      await this.almacen.poner('nube', config);
+
+      // Los registros completos, tal como llegaron de la pulsera: cada tramo se sube una sola
+      // vez, en archivos nuevos (nunca se reemplaza uno ya subido).
+      if (config.crudo !== false) {
+        this._cambiar({ parte: 'crudo' });
+        for (;;) {
+          const tramos = await this.almacen.crudoDespuesDe(config.crudoHasta || 0, BYTES_POR_ARCHIVO);
+          if (!tramos.length) break;
+          const bytes = new Uint8Array(tramos.reduce((n, t) => n + t.bytes.byteLength, 0));
+          tramos.reduce((p, t) => { bytes.set(new Uint8Array(t.bytes), p); return p + t.bytes.byteLength; }, 0);
+          await this._llamar(config, { accion: 'archivo', subcarpeta: 'crudo', nombre: nombreDeCrudo(tramos[0]), contenido: aBase64(bytes) });
+          if (this.config !== config) return false;
+          config.crudoHasta = tramos[tramos.length - 1].n;
+          config.crudoBytes = (config.crudoBytes || 0) + bytes.length;
+          await this.almacen.poner('nube', config);
+          this._cambiar({ crudoBytes: config.crudoBytes });
+        }
+      }
+
       config.ultima = this.ahora();
       await this.almacen.poner('nube', config);
-      this._cambiar({ fase: 'al-dia', ultima: config.ultima, dias: Object.keys(config.subido).length });
+      this._cambiar({ fase: 'al-dia', ultima: config.ultima, dias: Object.keys(config.subido).length, parte: null });
       return true;
     } catch (e) {
-      if (this.config === config) this._cambiar({ fase: 'error', detalle: e && e.message ? e.message : String(e) });
+      if (this.config === config) this._cambiar({ fase: 'error', detalle: e && e.message ? e.message : String(e), parte: null });
       return false;
     }
   }

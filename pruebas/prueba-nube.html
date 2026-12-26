@@ -87,6 +87,8 @@ async function correr() {
   anotar(/no coincide/.test(await falla(nube.configurar(GUION, 'otra-clave-equivocada')) || ''), 'Con la clave equivocada lo dice y no guarda nada');
   anotar(/Cualquier usuario/.test(await falla(nube.configurar(`${SERVIDOR}/macros/s/privado/exec`, CLAVE)) || ''), 'Si el guion responde una página en vez de datos, explica qué revisar');
   anotar(/No hubo respuesta/.test(await falla(nube.configurar('http://localhost:8799/macros/s/prueba/exec', CLAVE)) || ''), 'Si no hay nadie en esa dirección, lo dice');
+  const sinPermiso = await falla(nube.configurar(`${SERVIDOR}/macros/s/sin-permiso/exec`, CLAVE)) || '';
+  anotar(/está ahí/.test(sinPermiso) && /Cualquier usuario/.test(sinPermiso) && !/conexión a internet/.test(sinPermiso), 'Si el guion existe pero no deja leer su respuesta, no culpa a internet: dice que revises quién tiene acceso');
   igual([nube.configurada, await almacen.leer('nube')], [false, null], 'Después de los intentos fallidos sigue sin configurar');
 
   await nube.configurar(GUION, CLAVE);
@@ -97,15 +99,26 @@ async function correr() {
   nube.addEventListener('estado', (e) => { if (fases[fases.length - 1] !== e.detail.fase) fases.push(e.detail.fase); });
   igual(await nube.subir(), true, 'La primera subida termina bien');
   let g = await estadoDelGuion();
-  igual(g.archivos.map((a) => a.ruta), fechas.map((f) => `NOREN datos/segundos/${f}.csv`), 'En el Drive quedó un archivo por cada día con datos');
+  const csv = (estado) => estado.archivos.filter((a) => a.ruta.endsWith('.csv'));
+  const bin = (estado) => estado.archivos.filter((a) => a.ruta.endsWith('.bin'));
+  igual(csv(g).map((a) => a.ruta), fechas.map((f) => `NOREN datos/segundos/${f}.csv`), 'En el Drive quedó un archivo por cada día con datos');
   const firmas = await Promise.all(dias.map((x) => almacen.firma(x, x + 86400e3)));
-  igual(g.archivos.map((a) => a.renglones - 1), firmas.map((f) => f.seg), 'Cada archivo tiene un renglón por cada segundo guardado de ese día');
-  anotar(g.archivos.every((a) => a.inicio.startsWith('unix_s,hora_local,pulso_lpm,rr_ms,temp_piel_c,pasos,actividad,estado,movimiento_g,origen\r\n')), 'Los archivos empiezan con los encabezados');
+  igual(csv(g).map((a) => a.renglones - 1), firmas.map((f) => f.seg), 'Cada archivo tiene un renglón por cada segundo guardado de ese día');
+  anotar(csv(g).every((a) => a.inicio.startsWith('unix_s,hora_local,pulso_lpm,rr_ms,temp_piel_c,pasos,actividad,estado,movimiento_g,origen\r\n')), 'Los archivos empiezan con los encabezados');
+
+  // Los registros completos, tal como los mandó la pulsera.
+  const crudos = await almacen.crudoDespuesDe(0, Infinity);
+  const bytesCrudos = crudos.reduce((n, t) => n + t.bytes.byteLength, 0);
+  igual(bin(g).reduce((n, a) => n + a.bytes, 0), bytesCrudos, `Los registros completos están en el Drive, byte por byte (${(bytesCrudos / 1048576).toFixed(1)} MB)`);
+  anotar(bin(g).length >= 2 && bin(g).every((a) => /^NOREN datos\/crudo\/\d{4}-\d\d-\d\d_\d{6}_n\d{7}\.bin$/.test(a.ruta) && a.bytes <= 4.2 * 1048576 && a.inicio[0] === 0xaa && a.inicio[1] === 0x01),
+    `Van en ${bin(g).length} archivos de hasta 4 MB, con nombre de fecha y hora, y cada uno empieza con una trama de la pulsera`);
+  igual(nube.e.crudoBytes, bytesCrudos, 'La app lleva la cuenta de cuánto subió');
   const hoja = g.libros[0].hojas[0];
   igual([g.libros[0].dentroDe, hoja.nombre, hoja.celdas.map((r) => r[0])], ['NOREN datos', 'Resumen diario', ['fecha', ...fechas]], 'La hoja del resumen tiene un renglón por día, dentro de la carpeta');
   igual(hoja.celdas.slice(1).map((r) => r[1]), firmas.map((f) => f.seg), 'Los renglones llevan lo que calculó la app');
   igual([fases.join(' → '), nube.e.dias, nube.e.ultima], ['subiendo → al-dia', 3, AHORA * 1000], 'Pasó por «subiendo», terminó «al día» y anotó cuándo');
-  igual(g.envios.filter((x) => x.ok).map((x) => x.accion), ['probar', 'archivo', 'archivo', 'archivo', 'filas'], 'Mandó una prueba, tres archivos y un resumen');
+  const buenos = g.envios.filter((x) => x.ok).map((x) => (x.accion === 'archivo' ? x.nombre.slice(-3) : x.accion));
+  igual(buenos.slice(0, 5).concat([...new Set(buenos.slice(5))]), ['probar', 'csv', 'csv', 'csv', 'filas', 'bin'], 'Mandó una prueba, tres días, el resumen y al final los registros completos');
 
   // ── 4. Un renglón del archivo dice lo mismo que mandó la pulsera ──
   const texto = await almacen.csv('segundos', dias[1], dias[1] + 86400e3);
@@ -127,8 +140,26 @@ async function correr() {
   igual(await nube.subir(), true, 'Con dos lecturas nuevas de hoy, sube otra vez');
   g = await estadoDelGuion();
   igual(g.envios.slice(antes).map((x) => [x.accion, x.nombre]), [['archivo', `${fechas[2]}.csv`], ['filas', 'Resumen diario']], 'Solo manda el archivo de hoy y el resumen');
-  igual(g.archivos[2].renglones - 1, firmas[2].seg + 2, 'El archivo de hoy se reemplazó con los dos segundos nuevos');
-  igual([g.archivos.length, g.libros[0].hojas[0].celdas.length], [3, 4], 'No se duplicaron archivos ni renglones');
+  igual(csv(g)[2].renglones - 1, firmas[2].seg + 2, 'El archivo de hoy se reemplazó con los dos segundos nuevos');
+  igual([csv(g).length, g.libros[0].hojas[0].celdas.length], [3, 4], 'No se duplicaron archivos ni renglones');
+
+  // ── 6b. Llega un tramo nuevo de la pulsera: se sube solo ese, en un archivo nuevo ──
+  const cuantosBin = bin(g).length;
+  const tramoNuevo = Uint8Array.from([0xaa, 0x01, 0x04, 0x00, 1, 2, 3, 4, 5, 6, 7, 8]);
+  await almacen.anotarCrudo(tramoNuevo.buffer, AHORA + 10, AHORA + 20);
+  antes = g.envios.length;
+  await nube.subir();
+  g = await estadoDelGuion();
+  igual([g.envios.length - antes, bin(g).length - cuantosBin, bin(g)[bin(g).length - 1].bytes, bin(g)[bin(g).length - 1].inicio], [1, 1, 12, [...tramoNuevo.slice(0, 8)]], 'Un tramo nuevo se sube solo, en su propio archivo, sin repetir los anteriores');
+  await nube.ponerCrudo(false);
+  await almacen.anotarCrudo(Uint8Array.from([0xaa, 0x01, 9, 9]).buffer, AHORA + 21, AHORA + 30);
+  antes = g.envios.length;
+  await nube.subir();
+  igual((await estadoDelGuion()).envios.length - antes, 0, 'Con los registros completos apagados, no se suben');
+  await nube.ponerCrudo(true);
+  await nube.subir();
+  g = await estadoDelGuion();
+  igual([g.envios.length - antes, bin(g)[bin(g).length - 1].bytes], [1, 4], 'Al encenderlos otra vez, sube lo que quedó pendiente');
   igual(resumidos[resumidos.length - 1], fechas, 'El resumen se rehace para los días recientes, no solo para el que cambió');
 
   // ── 7. El guion falla a media subida: se dice, y la siguiente vez se completa ──
@@ -170,7 +201,7 @@ async function correr() {
   // ── 11. Quitar ──
   await otra.quitar();
   igual([otra.configurada, otra.e.fase, await almacen.leer('nube'), await otra.subir()], [false, 'sin-configurar', null, false], 'Al quitarla se borran la dirección y la clave de este aparato, y ya no sube');
-  igual((await estadoDelGuion()).archivos.length, 3, 'Lo que ya estaba en el Drive se queda');
+  igual(csv(await estadoDelGuion()).length, 3, 'Lo que ya estaba en el Drive se queda');
 
   almacen.cerrar();
   await borrarAlmacen(BASE);

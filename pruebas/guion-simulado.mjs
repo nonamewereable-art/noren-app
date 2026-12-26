@@ -10,7 +10,9 @@
 //   GET  /estado          lo que hay en el Drive simulado y cuántos envíos llegaron
 //   POST /reiniciar       Drive vacío otra vez
 //   POST /fallar?n=2      los próximos n envíos responden con error del servidor
-//   /macros/s/privado/exec  responde una página en vez de JSON, como un guion sin acceso público
+//   /macros/s/privado/exec     responde una página en vez de JSON
+//   /macros/s/sin-permiso/exec responde algo que el navegador no deja leer, como un guion
+//                              que no quedó abierto a «Cualquier usuario»
 
 import http from 'node:http';
 import { cargarGuion } from './google-simulado.mjs';
@@ -36,6 +38,14 @@ http.createServer(async (req, res) => {
   if (req.method === 'POST' && url.pathname === '/reiniciar') { guion = cargarGuion({ clave: CLAVE_DE_PRUEBA }); envios = []; porFallar = 0; return json(res, 200, { ok: true }); }
   if (req.method === 'POST' && url.pathname === '/fallar') { porFallar = Number(url.searchParams.get('n') || 1); return json(res, 200, { ok: true }); }
 
+  if (url.pathname === '/macros/s/sin-permiso/exec') {
+    // Como un guion que no quedó abierto a «Cualquier usuario»: contesta una página de inicio
+    // de sesión que el navegador no deja leer desde otra página (sin cabecera de permiso).
+    await leer(req);
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+    res.end('<!doctype html><title>Iniciar sesión</title>');
+    return;
+  }
   if (url.pathname === '/macros/s/privado/exec') {
     await leer(req);
     res.writeHead(200, { ...CABECERAS, 'Content-Type': 'text/html; charset=utf-8' });
