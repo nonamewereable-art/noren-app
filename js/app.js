@@ -10,10 +10,12 @@ import { Directo } from './directo.js';
 import { crearGrafica, hora } from './grafica.js';
 import { limpiar, variabilidad, mediana, resumen } from './metricas.js';
 import { resumenDelDia, recuperacion, cargaDelDia, nivelDeCarga, AJUSTES_BASE, ZONAS } from './resumen.js';
+import { Nube, fechaLocal, esDireccionDeGuion } from './nube.js';
 
 const $ = (id) => document.getElementById(id);
 const parametros = new URLSearchParams(location.search);
 const DEMO = parametros.has('demo');
+const EN_ESTA_COMPU = /^(localhost|127\.0\.0\.1)$/.test(location.hostname);     // la app servida para desarrollo
 
 const VENTANA_PULSO = 5 * 60e3;     // lo que muestra la gráfica en vivo
 const VENTANA_RR = 2 * 60e3;        // ventana de la variabilidad en vivo
@@ -42,6 +44,8 @@ let cargandoResumen = 0;
 let errorDeConexion = null;
 let historialVisto = { fase: null, registros: 0 };   // lo último que se supo de la bajada
 const resumenes = new Map();    // día -> promesa de su resumen
+let nube = null;                // copia en Google Drive (solo en modo directo)
+let errorDeNube = null;
 
 const ahoraFuente = () => Date.now() + desfase;
 
@@ -357,19 +361,29 @@ function pintarBotonesDeDia() {
   $('titulo-resumen').textContent = tituloDelDia(dia);
 }
 
+/** El resumen de un día con su recuperación y su carga, contra las noches anteriores con datos (hasta 14). */
+async function resumenCompleto(d) {
+  const anteriores = [];
+  const primero = totales && totales.primera ? inicioDelDia(totales.primera) : d;
+  for (let x = diaAnterior(d), k = 0; k < NOCHES_DE_REFERENCIA && x >= primero; x = diaAnterior(x), k++) anteriores.push(x);
+  const [hoy, ...previos] = await Promise.all([resumenDe(d), ...anteriores.map(resumenDe)]);
+  const rec = recuperacion(hoy, previos);
+  const n = hoy.noche;
+  // Sin noche medida, la carga usa el pulso en reposo habitual en vez de un valor fijo.
+  const carga = !(n && n.pulsoReposo) && rec.base.pulsoReposo
+    ? cargaDelDia(hoy.minutos, hoy.aDia, hoy.bDia, rec.base.pulsoReposo, ajustes.pulsoMaximo) : hoy.carga;
+  return { hoy, rec, carga };
+}
+
 async function cargarResumen() {
   const turno = ++cargandoResumen;
   pintarBotonesDeDia();
   const vistaResumen = $('vista-resumen');
   vistaResumen.dataset.cargando = 'si';
 
-  // Noches de referencia: los días anteriores que tienen datos, hasta 14.
-  const anteriores = [];
-  const primero = totales && totales.primera ? inicioDelDia(totales.primera) : dia;
-  for (let d = diaAnterior(dia), k = 0; k < NOCHES_DE_REFERENCIA && d >= primero; d = diaAnterior(d), k++) anteriores.push(d);
-  let hoy, previos;
+  let completo;
   try {
-    [hoy, ...previos] = await Promise.all([resumenDe(dia), ...anteriores.map(resumenDe)]);
+    completo = await resumenCompleto(dia);
   } catch (e) {
     if (e instanceof FaltaPin) pedirPin();
     return;
@@ -378,12 +392,9 @@ async function cargarResumen() {
   }
   if (turno !== cargandoResumen) return;      // ya se pidió otro día
 
-  const rec = recuperacion(hoy, previos);
+  const { hoy, rec, carga } = completo;
   const base = rec.base;
   const s = hoy.sueno, n = hoy.noche;
-  // Sin noche medida, la carga usa el pulso en reposo habitual en vez de un valor fijo.
-  const carga = !(n && n.pulsoReposo) && base.pulsoReposo
-    ? cargaDelDia(hoy.minutos, hoy.aDia, hoy.bDia, base.pulsoReposo, ajustes.pulsoMaximo) : hoy.carga;
 
   ponerAnillo('anillo-sueno', s ? s.pct / 100 : null, s ? String(s.pct) : '—', s ? '%' : '',
     s ? `${horasYMinutos(s.dormidoMin)} de ${num(ajustes.horasDeSueno, ajustes.horasDeSueno % 1 ? 1 : 0)} h` : 'sin sueño medido');
@@ -633,6 +644,7 @@ async function pintarPulsera() {
     if (totales.primera) fila(t, 'Primera lectura', fechaYHora(totales.primera));
     if (totales.ultima) fila(t, 'Última lectura', fechaYHora(totales.ultima));
   }
+  pintarNube();
   if (directo && fuente.almacen) {
     const espacio = await fuente.almacen.espacio();
     if (espacio.usado != null) fila(t, 'Espacio usado en este aparato', megas(espacio.usado));
@@ -642,6 +654,91 @@ async function pintarPulsera() {
 function fechaYHora(ms) {
   return `${new Date(ms).toLocaleDateString('es-MX', { day: 'numeric', month: 'short' })}, ${hora(ms)}`;
 }
+
+// ───────────────────────────── copia en Google Drive ────────────────────────
+
+const ENCABEZADOS_NUBE = ['fecha', 'registrado_h', 'sueno_h', 'sueno_pct', 'en_cama_h', 'eficiencia_pct', 'despertares', 'siestas_min',
+  'sueno_inicio', 'sueno_fin', 'hrv_noche_ms', 'pulso_reposo_lpm', 'temp_piel_c', 'recuperacion_pct', 'carga', 'pasos', 'pulso_pico_lpm',
+  ...ZONAS.map((z) => `min_${z.nombre.toLowerCase().replace(' ', '')}`), 'actualizado'];
+
+/** Un renglón por día para la hoja de cálculo de Drive, con lo mismo que muestra el Resumen. */
+async function filasParaNube(dias) {
+  const redondo = (v, decimales = 1) => (v == null || !Number.isFinite(v) ? '' : Math.round(v * 10 ** decimales) / 10 ** decimales);
+  const filas = [];
+  for (const d of dias) {
+    const { hoy, rec, carga } = await resumenCompleto(d);
+    const s = hoy.sueno, n = hoy.noche;
+    filas.push([
+      fechaLocal(d), redondo(hoy.registradoMin / 60),
+      s ? redondo(s.dormidoMin / 60) : '', s ? s.pct : '', s ? redondo(s.enCamaMin / 60) : '', s ? Math.round(s.eficiencia * 100) : '',
+      s ? s.despertares : '', s ? s.siestasMin : '', s ? hora(s.inicio) : '', s ? hora(s.fin) : '',
+      n ? redondo(n.hrv, 0) : '', n ? redondo(n.pulsoReposo) : '', n ? redondo(n.temp, 2) : '',
+      rec.valor ?? '', redondo(carga.valor), hoy.registradoMin ? hoy.pasos : '', carga.pico ?? '',
+      ...carga.minutos, `${fechaLocal(Date.now())} ${hora(Date.now())}`,
+    ]);
+  }
+  return { hoja: 'Resumen diario', encabezados: ENCABEZADOS_NUBE, filas };
+}
+
+function textoNube(e) {
+  switch (e.fase) {
+    case 'subiendo': return e.total ? `Subiendo ${Math.min(e.hechos + 1, e.total)} de ${e.total}…` : 'Revisando…';
+    case 'al-dia': return 'Al día';
+    case 'error': return 'No se pudo subir';
+    default: return 'Lista; todavía no sube nada';
+  }
+}
+
+function pintarNube() {
+  const tarjeta = $('tarjeta-nube');
+  if (!tarjeta) return;            // página guardada de una versión anterior, sin esta tarjeta
+  tarjeta.hidden = !nube;
+  if (!nube) return;
+  const e = nube.e, lista = nube.configurada;
+  $('nube-form').hidden = lista;
+  $('nube-acciones').hidden = !lista;
+  const dl = $('nube-datos');
+  dl.textContent = '';
+  let nota = 'Guarda una copia de cada día en una carpeta de tu Google Drive, con un guion que instalas una sola vez en tu cuenta. Este aparato sigue guardando todo.';
+  if (lista) {
+    nota = 'Después de cada bajada, lo nuevo se sube a tu Drive: un archivo por día y un renglón por día en la hoja del resumen.';
+    fila(dl, 'Estado', textoNube(e));
+    if (e.ultima) fila(dl, 'Última subida', fechaYHora(e.ultima));
+    fila(dl, 'Días en Drive', num(e.dias));
+    if (e.fase === 'error' && e.detalle) nota = e.detalle;
+  }
+  if (errorDeNube) nota = errorDeNube;
+  $('nube-nota').textContent = nota;
+  $('nube-subir').disabled = e.fase === 'subiendo';
+  for (const [id, url] of [['nube-abrir', e.carpetaUrl], ['nube-hoja', e.libroUrl]]) {
+    $(id).hidden = !url;
+    if (url) $(id).href = url;
+  }
+}
+
+$('nube-form')?.addEventListener('submit', async (evento) => {
+  evento.preventDefault();
+  const boton = $('nube-guardar');
+  boton.disabled = true;
+  errorDeNube = null;
+  $('nube-nota').textContent = 'Probando la conexión con tu guion…';
+  try {
+    await nube.configurar($('nube-url').value, $('nube-clave').value);
+    $('nube-clave').value = '';
+    nube.subir();
+  } catch (e) {
+    errorDeNube = e && e.message ? e.message : String(e);
+  }
+  boton.disabled = false;
+  pintarNube();
+});
+$('nube-subir')?.addEventListener('click', () => { errorDeNube = null; nube.subir(); });
+$('nube-quitar')?.addEventListener('click', async () => {
+  if (!confirm('¿Dejar de subir a Drive? Lo que ya está en tu Drive se queda ahí.')) return;
+  errorDeNube = null;
+  await nube.quitar();
+  pintarNube();
+});
 
 function pintarCandidatos(candidatos) {
   const ul = $('candidatos');
@@ -746,6 +843,7 @@ function alTerminarBajada() {
     if (vista === 'dia') cargarDia();
     if (vista === 'pulsera') pintarPulsera();
     cargarRecientes().then(() => { if (vista === 'ahora') pintarAhora(); }).catch(() => {});
+    if (nube && nube.configurada) nube.subir();          // la copia a Drive, con los totales ya al día
   });
 }
 
@@ -838,6 +936,16 @@ async function arrancar() {
   }
   directo = fuente.modo === 'directo';
   document.body.dataset.fuente = fuente.modo;
+  // La copia a Drive solo tiene sentido con datos propios: en la demostración no se ofrece
+  // (salvo en desarrollo, donde se prueba contra un guion simulado en esta computadora).
+  if (directo && !parametros.has('mirar') && (!DEMO || EN_ESTA_COMPU)) {
+    nube = new Nube({
+      almacen: fuente.almacen, resumir: filasParaNube,
+      direccionValida: (u) => esDireccionDeGuion(u) || (EN_ESTA_COMPU && /^http:\/\/localhost:\d+\//.test(u)),
+    });
+    await nube.cargar();
+    nube.addEventListener('estado', () => { if (vista === 'pulsera') pintarNube(); });
+  }
   escucharFuente();
   await cargar();
   if (DEMO) conectar();

@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pruebas de la copia en la nube</title>
+<style>
+  body { font: 15px/1.5 system-ui, sans-serif; margin: 24px; max-width: 760px; }
+  li { margin: 4px 0; }
+  .bien::marker { content: "✓  "; color: #0a8a1f; }
+  .mal { color: #c0262d; }
+  .mal::marker { content: "✗  "; }
+  #final { font-weight: 600; font-size: 18px; margin-top: 16px; }
+</style>
+</head>
+<body>
+<h1>Pruebas de la copia en la nube</h1>
+<p>Usan una pulsera simulada, una base aparte («noren-prueba-nube») y un guion de Google de mentira que debe estar corriendo en esta computadora: <code>node pruebas/guion-simulado.mjs</code>. No tocan tu pulsera, tus datos ni tu cuenta de Google.</p>
+<ol id="lista"></ol>
+<p id="final">Corriendo…</p>
+<script type="module">
+import { Directo } from '../js/directo.js';
+import { BluetoothSimulado, fisiologia } from '../js/simulada.js';
+import { borrarAlmacen } from '../js/almacen.js';
+import { Nube, fechaLocal, esDireccionDeGuion } from '../js/nube.js';
+
+const BASE = 'noren-prueba-nube';
+const SERVIDOR = 'http://localhost:8772';
+const GUION = `${SERVIDOR}/macros/s/prueba/exec`;
+const CLAVE = 'clave-de-prueba-123';
+
+const lista = document.getElementById('lista');
+let fallas = 0;
+function anotar(bien, texto) {
+  const li = document.createElement('li');
+  li.className = bien ? 'bien' : 'mal';
+  li.textContent = texto;
+  lista.append(li);
+  if (!bien) fallas++;
+}
+const igual = (a, b, texto) => anotar(JSON.stringify(a) === JSON.stringify(b), JSON.stringify(a) === JSON.stringify(b) ? texto : `${texto}: salió ${JSON.stringify(a)}, se esperaba ${JSON.stringify(b)}`);
+const pausa = (ms) => new Promise((ok) => setTimeout(ok, ms));
+async function hasta(condicion, ms = 30000) {
+  const fin = performance.now() + ms;
+  while (performance.now() < fin) { if (condicion()) return true; await pausa(20); }
+  return false;
+}
+const estadoDelGuion = async () => (await fetch(`${SERVIDOR}/estado`, { cache: 'no-store' })).json();
+const falla = async (promesa) => { try { await promesa; return null; } catch (e) { return e.message; } };
+
+// Reloj fijo: un mediodía cualquiera, para que las pruebas den siempre lo mismo.
+const AHORA = Math.floor(new Date(2026, 10, 20, 12, 0, 30).getTime() / 1000);
+const reloj = () => AHORA;
+const medianoche = (ms) => { const d = new Date(ms); d.setHours(0, 0, 0, 0); return d.getTime(); };
+
+async function correr() {
+  try { await fetch(`${SERVIDOR}/reiniciar`, { method: 'POST' }); }
+  catch { anotar(false, 'El guion simulado no está corriendo: node pruebas/guion-simulado.mjs'); return; }
+  await borrarAlmacen(BASE);
+
+  // Dos días de historial de la pulsera simulada, bajados como en la app.
+  const sim = new BluetoothSimulado({ dias: 2, porTramo: 600, pedazo: 4096, ahora: reloj });
+  const d = await Directo.crear({ bluetooth: sim, base: BASE });
+  await d.conectar();
+  anotar(await hasta(() => d.e.historial.fase === 'al-dia'), 'Bajó dos días de la pulsera simulada');
+  await d.desconectar();
+  const almacen = d.almacen;
+
+  const hoy = medianoche(AHORA * 1000);
+  const dias = [hoy - 2 * 86400e3, hoy - 86400e3, hoy];
+  const fechas = dias.map(fechaLocal);
+  const resumidos = [];
+  const resumir = async (cuales) => { resumidos.push(cuales.map(fechaLocal)); return { hoja: 'Resumen diario', encabezados: ['fecha', 'segundos'], filas: await Promise.all(cuales.map(async (x) => [fechaLocal(x), (await almacen.firma(x, x + 86400e3)).seg])) }; };
+  const aceptar = (u) => u.startsWith('http://localhost:') || esDireccionDeGuion(u);
+  const nube = new Nube({ almacen, resumir, ahora: () => AHORA * 1000, direccionValida: aceptar });
+  await nube.cargar();
+
+  // ── 1. Sin configurar ──
+  igual([nube.configurada, nube.e.fase, await nube.subir()], [false, 'sin-configurar', false], 'Sin configurar no sube nada');
+
+  // ── 2. Configurar: rechaza lo que no sirve ──
+  anotar(/guion de Google/.test(await falla(new Nube({ almacen }).configurar('https://ejemplo.com/macros/s/x/exec', CLAVE)) || ''), 'No acepta una dirección que no sea de un guion de Google');
+  igual([esDireccionDeGuion('https://script.google.com/macros/s/AKfycbx-abc_123/exec'), esDireccionDeGuion('https://script.google.com/a/macros/ejemplo.com/s/AKfycbx/exec'),
+    esDireccionDeGuion('http://script.google.com/macros/s/AKfycbx/exec'), esDireccionDeGuion('https://script.google.com/macros/s/AKfycbx/dev'), esDireccionDeGuion('https://script.google.com.malo.com/macros/s/A/exec')],
+  [true, true, false, false, false], 'Reconoce las direcciones de guion válidas y solo esas');
+  anotar(/12 caracteres/.test(await falla(nube.configurar(GUION, 'corta')) || ''), 'No acepta una clave corta');
+  anotar(/no coincide/.test(await falla(nube.configurar(GUION, 'otra-clave-equivocada')) || ''), 'Con la clave equivocada lo dice y no guarda nada');
+  anotar(/Cualquier usuario/.test(await falla(nube.configurar(`${SERVIDOR}/macros/s/privado/exec`, CLAVE)) || ''), 'Si el guion responde una página en vez de datos, explica qué revisar');
+  anotar(/No hubo respuesta/.test(await falla(nube.configurar('http://localhost:8799/macros/s/prueba/exec', CLAVE)) || ''), 'Si no hay nadie en esa dirección, lo dice');
+  igual([nube.configurada, await almacen.leer('nube')], [false, null], 'Después de los intentos fallidos sigue sin configurar');
+
+  await nube.configurar(GUION, CLAVE);
+  igual([nube.configurada, nube.e.fase, nube.e.carpetaUrl !== null], [true, 'lista', true], 'Con dirección y clave buenas queda lista y sabe dónde está la carpeta');
+
+  // ── 3. Primera subida: un archivo por día y el resumen ──
+  const fases = [];
+  nube.addEventListener('estado', (e) => { if (fases[fases.length - 1] !== e.detail.fase) fases.push(e.detail.fase); });
+  igual(await nube.subir(), true, 'La primera subida termina bien');
+  let g = await estadoDelGuion();
+  igual(g.archivos.map((a) => a.ruta), fechas.map((f) => `NOREN datos/segundos/${f}.csv`), 'En el Drive quedó un archivo por cada día con datos');
+  const firmas = await Promise.all(dias.map((x) => almacen.firma(x, x + 86400e3)));
+  igual(g.archivos.map((a) => a.renglones - 1), firmas.map((f) => f.seg), 'Cada archivo tiene un renglón por cada segundo guardado de ese día');
+  anotar(g.archivos.every((a) => a.inicio.startsWith('unix_s,hora_local,pulso_lpm,rr_ms,temp_piel_c,pasos,actividad,estado,movimiento_g,origen\r\n')), 'Los archivos empiezan con los encabezados');
+  const hoja = g.libros[0].hojas[0];
+  igual([g.libros[0].dentroDe, hoja.nombre, hoja.celdas.map((r) => r[0])], ['NOREN datos', 'Resumen diario', ['fecha', ...fechas]], 'La hoja del resumen tiene un renglón por día, dentro de la carpeta');
+  igual(hoja.celdas.slice(1).map((r) => r[1]), firmas.map((f) => f.seg), 'Los renglones llevan lo que calculó la app');
+  igual([fases.join(' → '), nube.e.dias, nube.e.ultima], ['subiendo → al-dia', 3, AHORA * 1000], 'Pasó por «subiendo», terminó «al día» y anotó cuándo');
+  igual(g.envios.filter((x) => x.ok).map((x) => x.accion), ['probar', 'archivo', 'archivo', 'archivo', 'filas'], 'Mandó una prueba, tres archivos y un resumen');
+
+  // ── 4. Un renglón del archivo dice lo mismo que mandó la pulsera ──
+  const texto = await almacen.csv('segundos', dias[1], dias[1] + 86400e3);
+  const t0 = dias[1] / 1000 + 15 * 3600 + 125;                       // 15:02:05 de ayer
+  const renglon = texto.split('\r\n').find((l) => l.startsWith(`${t0},`));
+  const f = fisiologia(t0);
+  igual(renglon && renglon.split(',').slice(0, 4), [String(t0), '15:02:05', String(f.pulso), f.rr.join(' ')], 'Un segundo cualquiera trae la hora local, el pulso y los intervalos que mandó la pulsera');
+  igual(renglon && [renglon.split(',')[4], renglon.split(',')[7], renglon.split(',')[9]], [f.temp.toFixed(2), String(f.estado), 'h'], 'Y también temperatura, estado y de dónde salió');
+
+  // ── 5. Sin cambios, no vuelve a mandar nada ──
+  let antes = g.envios.length;
+  igual(await nube.subir(), true, 'Subir otra vez sin cambios termina bien');
+  g = await estadoDelGuion();
+  igual(g.envios.length - antes, 0, 'Y no manda nada al guion');
+
+  // ── 6. Llegan lecturas nuevas de hoy: solo se vuelve a subir hoy ──
+  await almacen.guardarVivo([{ ts: AHORA * 1000 + 1000, bpm: 70, rr: [850] }, { ts: AHORA * 1000 + 2000, bpm: 71, rr: [] }]);
+  antes = g.envios.length;
+  igual(await nube.subir(), true, 'Con dos lecturas nuevas de hoy, sube otra vez');
+  g = await estadoDelGuion();
+  igual(g.envios.slice(antes).map((x) => [x.accion, x.nombre]), [['archivo', `${fechas[2]}.csv`], ['filas', 'Resumen diario']], 'Solo manda el archivo de hoy y el resumen');
+  igual(g.archivos[2].renglones - 1, firmas[2].seg + 2, 'El archivo de hoy se reemplazó con los dos segundos nuevos');
+  igual([g.archivos.length, g.libros[0].hojas[0].celdas.length], [3, 4], 'No se duplicaron archivos ni renglones');
+  igual(resumidos[resumidos.length - 1], fechas, 'El resumen se rehace para los días recientes, no solo para el que cambió');
+
+  // ── 7. El guion falla a media subida: se dice, y la siguiente vez se completa ──
+  await almacen.guardarVivo([{ ts: AHORA * 1000 + 3000, bpm: 72, rr: [] }, { ts: (dias[1] / 1000 + 8 * 3600) * 1000, bpm: 60, rr: [] }]);   // hoy y un hueco de ayer (la regadera)
+  await fetch(`${SERVIDOR}/fallar?n=1`, { method: 'POST' });
+  igual([await nube.subir(), nube.e.fase, /no respondió lo esperado \(código 500\)/.test(nube.e.detalle || '')], [false, 'error', true], 'Si el guion falla, queda en error con el motivo');
+  antes = (await estadoDelGuion()).envios.length;
+  igual(await nube.subir(), true, 'Al reintentar termina bien');
+  g = await estadoDelGuion();
+  igual(g.envios.slice(antes).map((x) => x.nombre), [`${fechas[1]}.csv`, `${fechas[2]}.csv`, 'Resumen diario'], 'Y manda los dos días que habían cambiado, más el resumen');
+
+  // ── 8. Falla solo el resumen: no se pierde ──
+  await almacen.guardarVivo([{ ts: AHORA * 1000 + 4000, bpm: 73, rr: [] }]);
+  const pedirDeVerdad = nube.pedir;
+  let cortar = true;
+  nube.pedir = async (url, o) => { if (cortar && JSON.parse(o.body).accion === 'filas') throw new Error('sin red'); return pedirDeVerdad(url, o); };
+  igual([await nube.subir(), /No hubo respuesta del guion \(sin red\)/.test(nube.e.detalle || '')], [false, true], 'Si se cae la red al mandar el resumen, lo dice');
+  cortar = false;
+  antes = (await estadoDelGuion()).envios.length;
+  igual(await nube.subir(), true, 'Al reintentar termina bien');
+  igual((await estadoDelGuion()).envios.slice(antes).map((x) => x.accion), ['filas'], 'Y manda el resumen que faltaba, sin repetir el archivo');
+  nube.pedir = pedirDeVerdad;
+
+  // ── 9. Lo guardado sobrevive a cerrar la app ──
+  const otra = new Nube({ almacen, resumir, ahora: () => AHORA * 1000, direccionValida: aceptar });
+  await otra.cargar();
+  igual([otra.configurada, otra.e.fase, otra.e.dias], [true, 'al-dia', 3], 'Al volver a abrir, la copia sigue configurada y al día');
+  antes = (await estadoDelGuion()).envios.length;
+  await otra.subir();
+  igual((await estadoDelGuion()).envios.length - antes, 0, 'Y no vuelve a subir lo que ya estaba');
+
+  // ── 10. La clave nunca viaja en la dirección ──
+  const vistos = [];
+  otra.pedir = async (url, o) => { vistos.push([url, o.method, o.credentials]); return pedirDeVerdad(url, o); };
+  await almacen.guardarVivo([{ ts: AHORA * 1000 + 5000, bpm: 74, rr: [] }]);
+  await otra.subir();
+  anotar(vistos.length === 2 && vistos.every(([url, metodo, credenciales]) => url === GUION && !url.includes(CLAVE) && metodo === 'POST' && credenciales === 'omit'), 'La clave y los datos van en el cuerpo del envío, no en la dirección, y sin cookies');
+
+  // ── 11. Quitar ──
+  await otra.quitar();
+  igual([otra.configurada, otra.e.fase, await almacen.leer('nube'), await otra.subir()], [false, 'sin-configurar', null, false], 'Al quitarla se borran la dirección y la clave de este aparato, y ya no sube');
+  igual((await estadoDelGuion()).archivos.length, 3, 'Lo que ya estaba en el Drive se queda');
+
+  almacen.cerrar();
+  await borrarAlmacen(BASE);
+}
+
+correr().catch((e) => { anotar(false, `Se rompió: ${e && e.stack ? e.stack : e}`); }).finally(() => {
+  document.getElementById('final').textContent = fallas ? `FALLARON ${fallas}` : 'TODO BIEN';
+});
+</script>
+</body>
+</html>

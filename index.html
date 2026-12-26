@@ -280,6 +280,33 @@
       <p class="nota" data-modo="directo">Para llevarte los datos, exporta cada día desde la pestaña Día.</p>
     </div>
 
+    <div class="tarjeta" id="tarjeta-nube" hidden>
+      <div class="tarjeta-cabeza">
+        <h2>Copia en Google Drive</h2>
+        <p class="nota" id="nube-nota"></p>
+      </div>
+      <dl class="datos" id="nube-datos"></dl>
+      <form class="campos una" id="nube-form" hidden>
+        <label for="nube-url">Dirección del guion
+          <input id="nube-url" type="url" inputmode="url" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="https://script.google.com/macros/s/…/exec" required>
+        </label>
+        <label for="nube-clave">Clave
+          <input id="nube-clave" class="secreto" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" minlength="12" required>
+          <small>La misma que escribiste en el guion. Se queda solo en este aparato.</small>
+        </label>
+        <div class="acciones">
+          <button type="submit" class="boton" id="nube-guardar">Guardar y probar</button>
+          <a class="boton" href="nube/guia.html" target="_blank" rel="noopener">Cómo prepararlo</a>
+        </div>
+      </form>
+      <div class="acciones" id="nube-acciones" hidden>
+        <button type="button" class="boton" id="nube-subir">Subir ahora</button>
+        <a class="boton" id="nube-abrir" target="_blank" rel="noopener" hidden>Abrir la carpeta</a>
+        <a class="boton" id="nube-hoja" target="_blank" rel="noopener" hidden>Abrir el resumen</a>
+        <button type="button" class="boton secundario" id="nube-quitar">Dejar de subir</button>
+      </div>
+    </div>
+
     <div class="tarjeta">
       <div class="tarjeta-cabeza">
         <h2>Ajustes del resumen</h2>
@@ -308,7 +335,7 @@
       <div class="tarjeta-cabeza"><h2>Qué es esto</h2></div>
       <p class="texto" data-modo="puente">La computadora lee el pulso de tu pulsera por Bluetooth y lo guarda ahí mismo; esta app solo lo muestra. Nada sale a internet.</p>
       <p class="texto" data-modo="puente">La pulsera también guarda por su cuenta un registro cada segundo. Cuando vuelve a estar cerca de la computadora, el puente baja lo que juntó y el día se completa solo.</p>
-      <p class="texto" data-modo="directo">Esta app habla con tu pulsera por Bluetooth y guarda todo en este mismo aparato. Nada sale a internet.</p>
+      <p class="texto" data-modo="directo">Esta app habla con tu pulsera por Bluetooth y guarda todo en este mismo aparato. Nada sale a internet, salvo la copia a tu propio Google Drive si la activas.</p>
       <p class="texto" data-modo="directo">La pulsera guarda por su cuenta un registro cada segundo mientras la traes puesta. Cada vez que abres la app y tocas Conectar, baja lo que juntó. Mientras baja, deja la app abierta y la pulsera cerca.</p>
       <p class="texto">El HRV (variabilidad del pulso) se calcula con los intervalos que la pulsera entrega cuando la señal es buena; si te mueves mucho habrá menos. Es una herramienta de desarrollo, no un dispositivo médico.</p>
     </div>
@@ -342,6 +369,6 @@
   </form>
 </div>
 
-<script type="module" src="js/app.js"></script>
+<script type="module" src="js/app.js?v=2"></script>
 </body>
 </html>

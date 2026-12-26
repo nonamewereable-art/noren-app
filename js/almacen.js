@@ -236,11 +236,41 @@ export class Almacen {
     return r;
   }
 
-  /** Texto CSV de un rango. `tipo`: «pulso» (un renglón por segundo) o «rr». */
+  /** Cuánto hay guardado en un rango. Sirve para saber si un día cambió desde su última copia. */
+  async firma(desde, hasta) {
+    const m = await this.minutos(desde, hasta);
+    let seg = 0, his = 0;
+    for (let i = 0; i < m.n; i++) { seg += m.seg[i]; his += m.his[i]; }
+    return { seg, his };
+  }
+
+  /**
+   * Texto CSV de un rango. `tipo`: «pulso» (un renglón por segundo), «rr» (un renglón por
+   * latido) o «segundos» (un renglón por segundo con todo, intervalos incluidos: es lo que
+   * se copia a la nube).
+   */
   async csv(tipo, desde, hasta) {
     const iso = (ms) => new Date(ms).toISOString();
     const lineas = [];
-    if (tipo === 'rr') {
+    if (tipo === 'segundos') {
+      const dos = (n) => (n < 10 ? '0' : '') + n;
+      lineas.push('unix_s,hora_local,pulso_lpm,rr_ms,temp_piel_c,pasos,actividad,estado,movimiento_g,origen');
+      for (const b of await this._horas('hora', desde, hasta)) {
+        const base = b.h * SEG_HORA;
+        const alEste = -new Date(base * 1000).getTimezoneOffset() * 60;       // segundos de diferencia con UTC
+        let k = 0;
+        for (let s = 0; s < SEG_HORA; s++) {
+          const rr = [];
+          while (k < b.rrS.length && b.rrS[k] <= s) { if (b.rrS[k] === s) rr.push(b.rrMs[k]); k++; }
+          const t = base + s;
+          if (!b.hay[s] || t * 1000 < desde || t * 1000 >= hasta) continue;
+          const h = b.hay[s] === 1;
+          const sl = (((t + alEste) % 86400) + 86400) % 86400;
+          lineas.push(`${t},${dos(Math.floor(sl / 3600))}:${dos(Math.floor(sl / 60) % 60)}:${dos(sl % 60)},${b.bpm[s] || ''},${rr.join(' ')},`
+            + `${h && b.temp[s] ? (b.temp[s] / 100).toFixed(2) : ''},${h ? b.pasos[s] : ''},${h ? b.act[s] : ''},${h ? b.est[s] : ''},${h ? b.mov[s].toFixed(3) : ''},${h ? 'h' : 'v'}`);
+        }
+      }
+    } else if (tipo === 'rr') {
       lineas.push('hora_utc_ms,hora_iso,rr_ms');
       const r = await this.rr(desde, hasta);
       for (let i = 0; i < r.t.length; i++) lineas.push(`${r.t[i]},${iso(r.t[i])},${r.ms[i]}`);

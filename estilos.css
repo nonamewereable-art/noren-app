@@ -194,6 +194,13 @@ main {
   background: var(--plano); color: var(--tinta); font: 600 17px var(--cuerpo); padding: 0 12px;
 }
 .campos small { font-size: 12px; }
+.campos.una { grid-template-columns: 1fr; }
+.campos.una input { font-weight: 400; font-size: 16px; }
+.campos .secreto { -webkit-text-security: disc; }
+.campos[hidden], .acciones[hidden] { display: none; }
+.datos:empty { display: none; }
+#nube-datos:not(:empty) ~ .campos, #nube-datos:not(:empty) ~ .acciones { margin-top: 14px; }
+.boton:disabled { opacity: .5; cursor: default; }
 
 body[data-fuente="directo"] [data-modo="puente"], body[data-fuente="puente"] [data-modo="directo"] { display: none; }
 

@@ -62,6 +62,9 @@ pulsera es confiable, y los pasos no se han comparado con otra referencia.
 | `js/metricas.js` | Limpieza de intervalos RR y cálculo de RMSSD, SDNN y pNN50 |
 | `js/grafica.js` | Gráfica de línea en SVG con mira, globo y tabla de datos |
 | `js/simulada.js` | Pulsera simulada con datos inventados, para pruebas y demostración |
+| `js/nube.js` | Copia en Google Drive: qué días faltan por subir y el envío al guion |
+| `nube/guion-drive.gs` | El guion de Google (Apps Script) que cada quien instala en su cuenta y guarda en su Drive |
+| `nube/guia.html` | Guía paso a paso para instalar el guion |
 
 ## Cómo guarda los datos el modo directo
 
@@ -70,7 +73,30 @@ pulsera es confiable, y los pasos no se han comparado con otra referencia.
   abrirla se rehace con lo crudo.
 - Lo crudo se conserva 14 días (unos 11 MB por día). Lo decodificado ocupa cerca de 1.4 MB
   por día y no se borra.
-- Son datos de salud: no salen del aparato. Para llevárselos, la pestaña Día exporta CSV.
+- Son datos de salud: no salen del aparato, salvo la copia a Drive si su dueño la activa.
+  Para llevárselos a mano, la pestaña Día exporta CSV.
+
+## Copia en Google Drive (modo directo)
+
+Opcional. La app no tiene servidor ni inicia sesión en Google (dentro de Bluefy no se
+puede), así que la copia pasa por un guion de Apps Script que el dueño de los datos instala
+una vez en su propia cuenta (`nube/guia.html`). El guion crea en su Drive:
+
+- `NOREN datos/segundos/AAAA-MM-DD.csv`: un archivo por día, un renglón por segundo (pulso,
+  intervalos RR, temperatura, pasos, actividad, estado, movimiento). Cerca de 4 MB por día.
+- `NOREN resumen diario`: hoja de cálculo con un renglón por día (lo de la pantalla Resumen).
+
+Cómo funciona:
+
+- Después de cada bajada (o con «Subir ahora»), `js/nube.js` compara cuántos segundos hay
+  guardados de cada día con lo que subió la última vez y manda solo los días que cambiaron.
+  El archivo de un día se reemplaza completo.
+- La dirección del guion y la clave se guardan solo en el aparato y viajan en el cuerpo del
+  envío. La clave está escrita en la copia del guion de cada persona, no en este código.
+- El guion solo escribe en su carpeta y su hoja; nunca devuelve contenido del Drive. Acepta
+  también archivos `.bin` en base64, pensados para subir más adelante los registros tal como
+  los manda la pulsera, sin tener que volver a implementarlo.
+- Si se cambia el guion hay que implementarlo como versión nueva (la guía dice cómo).
 
 ## Probar en la computadora
 
@@ -98,6 +124,21 @@ node software\app-movil\pruebas\probar-bloques.mjs
 ```powershell
 node software\app-movil\pruebas\probar-resumen.mjs
 ```
+
+```powershell
+node software\app-movil\pruebas\probar-guion.mjs
+```
+
+Esa última corre el guion real de Drive contra un Google simulado (13 pruebas). La subida
+desde la app se prueba en el navegador con ese mismo guion servido en esta computadora:
+
+```powershell
+node software\app-movil\pruebas\guion-simulado.mjs
+```
+
+y luego `http://localhost:8770/pruebas/prueba-nube.html` (38 comprobaciones). Con el guion
+simulado encendido, la tarjeta «Copia en Google Drive» de `http://localhost:8770/?demo=1`
+acepta su dirección (`http://localhost:8772/macros/s/prueba/exec`) y su clave de prueba.
 
 Prueba con una pulsera real, sin gastar su historial (los pasos están al inicio del archivo;
 el panel del navegador de la app de escritorio no sirve para esto porque cancela la lista de
@@ -132,6 +173,9 @@ minuto en actualizar la página. Antes de subir, revisar que no se haya colado n
 
 - Probarla en el iPhone con Bluefy: emparejamiento, bajada completa y si conserva lo guardado.
 - Validar sueño, recuperación, carga y pasos con noches reales.
-- Respaldo de lo guardado en el teléfono (hoy solo hay exportación por día).
+- Probar la copia a Drive con un guion de verdad y desde Bluefy (hasta ahora, solo contra el
+  guion simulado en la computadora).
+- Volver a cargar en la app lo que está en Drive, por si se pierde lo guardado en el teléfono.
+- Subir también los registros sin decodificar (el guion ya los acepta).
 - App nativa para iPhone si hace falta sincronizar en segundo plano (ver sección 8 del
   documento del protocolo).

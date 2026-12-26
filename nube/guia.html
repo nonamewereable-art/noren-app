@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>NOREN · Copia en tu Google Drive</title>
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#F2F1ED" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#131416" media="(prefers-color-scheme: dark)">
+<link rel="icon" type="image/png" href="../iconos/icono-192.png">
+<link rel="stylesheet" href="../estilos.css">
+<style>
+  main { display: grid; gap: 12px; padding-bottom: 48px; }
+  h1 { font-family: var(--display); font-weight: 600; font-size: 22px; margin: 10px 0 2px; }
+  .pasos { counter-reset: paso; display: grid; gap: 12px; }
+  .pasos .tarjeta { counter-increment: paso; }
+  .pasos h2::before { content: counter(paso) ". "; }
+  .tarjeta .texto + .acciones, .tarjeta .texto + .lista-simple, .tarjeta .lista-simple + .texto, .tarjeta .lista-simple + .acciones { margin-top: 10px; }
+  .lista-simple { list-style: disc; padding-left: 20px; display: grid; gap: 6px; font-size: 15px; }
+  code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .92em; background: var(--plano); padding: 1px 5px; border-radius: 5px; overflow-wrap: anywhere; }
+  pre { margin: 10px 0 0; max-height: 320px; overflow: auto; background: var(--plano); border-radius: 10px; padding: 12px; font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: pre; }
+  table { border-collapse: collapse; width: 100%; font-size: 14px; margin-top: 10px; }
+  th, td { text-align: left; padding: 6px 8px 6px 0; border-bottom: 1px solid var(--borde); vertical-align: top; }
+  th { color: var(--tinta-2); font-weight: 600; }
+  #copiado { align-self: center; }
+</style>
+</head>
+<body>
+
+<header class="cabecera">
+  <div class="marca">
+    <svg class="simbolo" viewBox="0 0 100 100" aria-hidden="true">
+      <path d="M28 50 A22 22 0 0 1 39.67 30.58 L60.33 69.42 A22 22 0 0 0 72 50" />
+    </svg>
+    <span class="nombre">NOREN</span>
+  </div>
+</header>
+
+<main>
+  <h1>Copia en tu Google Drive</h1>
+  <p class="texto">La app puede subir a tu Drive una copia de lo que baja de la pulsera. Para eso instalas una sola vez un guion (Google Apps Script) en tu propia cuenta de Google; la app le manda los datos y él los guarda. Toma unos 5 minutos y es más cómodo hacerlo en una computadora.</p>
+
+  <div class="pasos">
+    <div class="tarjeta">
+      <div class="tarjeta-cabeza"><h2>Crea el proyecto</h2></div>
+      <p class="texto">Con tu cuenta de Google, abre <a href="https://script.google.com/home" target="_blank" rel="noopener">script.google.com</a> y elige <strong>Nuevo proyecto</strong>. Arriba a la izquierda, cambia «Proyecto sin título» por un nombre, por ejemplo <strong>NOREN copia</strong>.</p>
+    </div>
+
+    <div class="tarjeta">
+      <div class="tarjeta-cabeza"><h2>Pega el guion</h2></div>
+      <p class="texto">Borra lo que trae el editor (<code>function myFunction() { }</code>) y pega el guion completo.</p>
+      <div class="acciones">
+        <button type="button" class="boton" id="copiar">Copiar el guion</button>
+        <span class="nota" id="copiado" role="status"></span>
+      </div>
+      <details class="plegable">
+        <summary>Ver el guion</summary>
+        <pre id="guion" tabindex="0">Cargando…</pre>
+      </details>
+    </div>
+
+    <div class="tarjeta">
+      <div class="tarjeta-cabeza"><h2>Escribe tu clave</h2></div>
+      <p class="texto">Cerca del inicio del guion está esta línea:</p>
+      <pre>const CLAVE = 'CAMBIA-ESTA-CLAVE';</pre>
+      <p class="texto" style="margin-top:10px">Cambia <code>CAMBIA-ESTA-CLAVE</code> por una clave tuya de <strong>12 caracteres o más</strong>, entre las comillas, y guarda con Ctrl+S. Es la misma que escribirás en la app. Que sea fácil de teclear en el teléfono, pero que nadie más la conozca.</p>
+    </div>
+
+    <div class="tarjeta">
+      <div class="tarjeta-cabeza"><h2>Impleméntalo como aplicación web</h2></div>
+      <ul class="lista-simple">
+        <li>Arriba a la derecha: <strong>Implementar</strong> → <strong>Nueva implementación</strong>.</li>
+        <li>En el engrane de «Seleccionar tipo», elige <strong>Aplicación web</strong>.</li>
+        <li><strong>Ejecutar como:</strong> Yo.</li>
+        <li><strong>Quién tiene acceso:</strong> Cualquier usuario. (No «Cualquier usuario con una cuenta de Google»: la app no inicia sesión.)</li>
+        <li>Toca <strong>Implementar</strong>.</li>
+      </ul>
+    </div>
+
+    <div class="tarjeta">
+      <div class="tarjeta-cabeza"><h2>Autoriza el guion</h2></div>
+      <p class="texto">Google pide permiso: <strong>Autorizar acceso</strong> y elige tu cuenta. Como el guion es tuyo y no está publicado, aparece el aviso «Google no ha verificado esta aplicación»: entra a <strong>Configuración avanzada</strong> → <strong>Ir a NOREN copia (no seguro)</strong> → <strong>Permitir</strong>.</p>
+      <p class="texto">El permiso que pide es amplio (ver y administrar archivos de Drive y hojas de cálculo) porque Google no ofrece uno más corto para este tipo de guion. Lo que el guion hace está a la vista en su código: solo escribe en la carpeta «NOREN datos» y en su hoja de resumen.</p>
+    </div>
+
+    <div class="tarjeta">
+      <div class="tarjeta-cabeza"><h2>Copia la dirección</h2></div>
+      <p class="texto">Al terminar aparece la <strong>URL de la aplicación web</strong>. Empieza con <code>https://script.google.com/macros/s/</code> y termina en <code>/exec</code>. Cópiala y mándatela al teléfono por un medio tuyo (notas, un correo a ti mismo). La dirección sola no sirve sin la clave.</p>
+    </div>
+
+    <div class="tarjeta">
+      <div class="tarjeta-cabeza"><h2>Conéctala en la app</h2></div>
+      <p class="texto">En la app, pestaña <strong>Pulsera</strong> → <strong>Copia en Google Drive</strong>: pega la dirección, escribe la clave y toca <strong>Guardar y probar</strong>. Si todo está bien, sube de una vez lo que haya guardado y, desde entonces, lo nuevo después de cada bajada.</p>
+    </div>
+  </div>
+
+  <div class="tarjeta">
+    <div class="tarjeta-cabeza"><h2>Qué vas a encontrar en tu Drive</h2></div>
+    <ul class="lista-simple">
+      <li>Carpeta <strong>NOREN datos</strong>, creada por el guion en «Mi unidad». Es privada: solo la ve tu cuenta, salvo que tú la compartas.</li>
+      <li>Dentro, <code>segundos/AAAA-MM-DD.csv</code>: un archivo por día con un renglón por segundo. Un día completo pesa cerca de 4 MB. Si ese día cambia, el archivo se reemplaza.</li>
+      <li>La hoja de cálculo <strong>NOREN resumen diario</strong>: un renglón por día con lo mismo que muestra la pantalla Resumen.</li>
+    </ul>
+    <table>
+      <thead><tr><th>Columna del CSV</th><th>Qué es</th></tr></thead>
+      <tbody>
+        <tr><td><code>unix_s</code></td><td>Segundos desde 1970 (hora universal)</td></tr>
+        <tr><td><code>hora_local</code></td><td>Hora del teléfono que hizo la copia</td></tr>
+        <tr><td><code>pulso_lpm</code></td><td>Pulso; vacío si no hubo lectura</td></tr>
+        <tr><td><code>rr_ms</code></td><td>Intervalos entre latidos de ese segundo, separados por espacio</td></tr>
+        <tr><td><code>temp_piel_c</code></td><td>Temperatura de piel</td></tr>
+        <tr><td><code>pasos</code></td><td>Contador de pasos de la pulsera (se reinicia al ponérsela)</td></tr>
+        <tr><td><code>actividad</code></td><td>0 quieto, 1 caminar, 2 correr</td></tr>
+        <tr><td><code>estado</code></td><td>0 despierto, 1 quieto, 2 dormido, 3 levantado</td></tr>
+        <tr><td><code>movimiento_g</code></td><td>Aceleración dinámica</td></tr>
+        <tr><td><code>origen</code></td><td><code>h</code> del historial de la pulsera; <code>v</code> captado en vivo</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="tarjeta">
+    <div class="tarjeta-cabeza"><h2>Cuidados</h2></div>
+    <ul class="lista-simple">
+      <li>Quien tenga la dirección <em>y</em> la clave puede escribir archivos en esa carpeta. No puede leer nada: el guion nunca devuelve el contenido de tu Drive.</li>
+      <li>La clave se guarda solo en tu copia del guion y en tu teléfono. No la compartas ni la pegues en un chat.</li>
+      <li>Si crees que se filtró, cámbiala en el guion, vuelve a implementarlo (abajo) y escríbela de nuevo en la app.</li>
+      <li>Sueño, recuperación y carga son estimaciones de la app, sin validar. No es un producto médico.</li>
+    </ul>
+  </div>
+
+  <div class="tarjeta">
+    <div class="tarjeta-cabeza"><h2>Si después cambias el guion</h2></div>
+    <p class="texto">Para que los cambios valgan sin que cambie la dirección: <strong>Implementar</strong> → <strong>Gestionar implementaciones</strong> → el lápiz → en «Versión» elige <strong>Nueva versión</strong> → <strong>Implementar</strong>. Para apagarlo del todo, en esa misma ventana elige <strong>Archivar</strong>.</p>
+  </div>
+</main>
+
+<script>
+  const caja = document.getElementById('guion');
+  const aviso = document.getElementById('copiado');
+  const texto = fetch('guion-drive.gs', { cache: 'no-store' }).then((r) => { if (!r.ok) throw new Error(String(r.status)); return r.text(); });
+  texto.then((t) => { caja.textContent = t; }, () => { caja.textContent = 'No se pudo cargar el guion. Recarga la página.'; });
+
+  document.getElementById('copiar').addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(await texto);
+      aviso.textContent = 'Copiado. Pégalo en el editor de Google.';
+    } catch {
+      // Sin permiso para el portapapeles: se muestra y se deja seleccionado para copiarlo a mano.
+      caja.closest('details').open = true;
+      const rango = document.createRange();
+      rango.selectNodeContents(caja);
+      const seleccion = getSelection();
+      seleccion.removeAllRanges();
+      seleccion.addRange(rango);
+      aviso.textContent = 'Quedó seleccionado abajo: cópialo con Ctrl+C.';
+    }
+  });
+</script>
+</body>
+</html>
