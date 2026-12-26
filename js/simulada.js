@@ -4,7 +4,7 @@
 //
 // Se usa en las pruebas (pruebas/prueba-directo.html) y en el modo demostración (?demo=1).
 
-import * as w from './whoop5.js?v=20261225-2115';
+import * as w from './whoop5.js?v=20261225-2126';
 
 const ORIGEN = 1_700_000_000;        // de aquí se cuentan las «páginas» de la memoria
 const PAGINAS = 131072;
@@ -136,6 +136,7 @@ export class BluetoothSimulado {
     this.pasos = guardado ? guardado.pasos : 0;
     this.alarmas = new Map(guardado && guardado.alarmas ? guardado.alarmas : []);   // casilla -> segundo Unix
     this.vibraciones = [];         // pulsos de cada orden de vibrar recibida
+    this.efectos = [];             // efecto (fuerza) pedido en cada orden de vibrar o de alarma
     this.porAvisar = [];           // eventos que pasaron sin conexión: van en la siguiente bajada
     this.vigia = setInterval(() => this._vigilarAlarmas(), 500);
     this.enviados = 0;
@@ -278,9 +279,11 @@ export class BluetoothSimulado {
     } else if (comando === w.VIBRAR) {
       // [11] revisión 1, [12..19] efectos, [20..21] vueltas por efecto, [22] repeticiones (pulsos − 1)
       if (trama[11] !== 1 || trama[22] > 7) { responder(w.FALLA, Uint8Array.of(1, 3)); return; }
+      if (trama[12] < 1 || trama[12] > 127) { responder(w.FALLA, Uint8Array.of(1, 2)); return; }     // el primer efecto no puede ser una pausa
       responder(w.PENDIENTE, Uint8Array.of(1, 0));
       setTimeout(() => {
         this.vibraciones.push(trama[22] + 1);
+        this.efectos.push(trama[12]);
         this._avisar(w.EV_VIBRO, this.ahora());
         responder(w.EXITO, Uint8Array.of(1, 5));
       }, 150);
@@ -293,6 +296,7 @@ export class BluetoothSimulado {
       else if (duracion < 30 || duracion > 120) responder(w.FALLA, Uint8Array.of(4, 4));
       else {
         this.alarmas.set(casilla, unix);
+        this.efectos.push(trama[19]);                                  // con qué efecto sonará
         this._recordar();
         this._avisar(w.EV_ALARMA_GUARDADA, this.ahora(), [3, casilla, ...trama.slice(13, 17), 0, 0]);
         responder(w.EXITO, Uint8Array.of(4, 1));

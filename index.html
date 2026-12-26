@@ -15,7 +15,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="iconos/icono-180.png">
 <link rel="icon" type="image/png" href="iconos/icono-192.png">
-<link rel="stylesheet" href="estilos.css?v=20261225-2115">
+<link rel="stylesheet" href="estilos.css?v=20261225-2126">
 </head>
 <body>
 
@@ -278,6 +278,16 @@
         <label for="temporizador-min">Temporizador (minutos)
           <input id="temporizador-min" type="number" inputmode="numeric" min="1" max="720" step="1" value="10">
         </label>
+        <label for="vibracion-fuerza" class="ancho">Fuerza de la vibración
+          <select id="vibracion-fuerza">
+            <option value="100">100 % (la de fábrica)</option>
+            <option value="80">80 %</option>
+            <option value="60">60 %</option>
+            <option value="40">40 %</option>
+            <option value="20">20 % (la más suave)</option>
+          </select>
+          <small>Vale para la prueba y para lo que pongas desde ahora. Una alarma ya guardada conserva la fuerza con que se puso.</small>
+        </label>
       </div>
       <div class="acciones">
         <button type="button" class="boton" id="alarma-poner">Poner alarma</button>
@@ -412,6 +422,6 @@
   </form>
 </div>
 
-<script type="module" src="js/app.js?v=20261225-2115"></script>
+<script type="module" src="js/app.js?v=20261225-2126"></script>
 </body>
 </html>

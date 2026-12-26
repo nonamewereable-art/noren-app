@@ -87,6 +87,9 @@ una sola vez; se apaga con doble golpe. La app solo le manda la hora:
 - **Alarma:** la próxima vez que den esa hora, en la casilla 1 de la pulsera.
 - **Temporizador:** otra alarma, a «ahora más N minutos», en la casilla 2.
 - **Probar vibración:** dos pulsos, para saber si la pulsera acepta la orden.
+- **Fuerza de la vibración:** 100, 80, 60, 40 o 20 %. Son cinco efectos de la biblioteca del
+  chip del motor; el de 100 % es el de fábrica y los demás no están documentados en una WHOOP.
+  Vale para la prueba y para lo que se ponga después de elegirla.
 
 Son las únicas órdenes que cambian algo en la pulsera (`vibrar`, `ponerAlarma`, `leerAlarma`
 y `quitarAlarma` en `js/whoop5.js`; lo demás del protocolo sigue siendo de solo lectura). La
@@ -130,7 +133,7 @@ software\puente-ble\.venv\Scripts\python.exe software\app-movil\pruebas\servir.p
 
 - `http://localhost:8770/?demo=1`: la app completa con la pulsera simulada (cinco días
   inventados). Usa una base aparte, `noren-demo`.
-- `http://localhost:8770/pruebas/prueba-directo.html`: 37 comprobaciones de la conexión
+- `http://localhost:8770/pruebas/prueba-directo.html`: 39 comprobaciones de la conexión
   directa (bajada completa, caída a media bajada, cierre de la app, historial retenido,
   vibración, alarma y temporizador).
 - `http://localhost:8770/`: modo directo de verdad. Con `?mirar=1` recibe el primer tramo
@@ -213,8 +216,9 @@ ser una dirección nueva se baja de internet. Lo guardado en el aparato no se to
 ## Pendiente
 
 - Probarla en el iPhone con Bluefy: emparejamiento, bajada completa y si conserva lo guardado.
-- Probar vibración, alarma y temporizador en la pulsera real (firmware 50.44.1.0): si acepta
-  las órdenes, si suena sin el teléfono cerca y si el doble golpe la apaga.
+- La vibración ya se probó en la pulsera real (firmware 50.44.1.0, 2026-12-25): vibra. Falta
+  saber si los niveles más suaves se sienten distintos, si la alarma suena sin el teléfono
+  cerca y si el doble golpe la apaga.
 - Alarma que se repite cada día (la pulsera la borra al sonar; habría que volver a guardarla).
 - Validar sueño, recuperación, carga y pasos con noches reales.
 - Copia a Drive: el 2026-12-25 subió desde Bluefy a un guion de verdad el archivo del día y

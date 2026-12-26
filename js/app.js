@@ -5,13 +5,13 @@
 //   directo  esta app habla con la pulsera por Bluetooth y guarda todo aquí (directo.js)
 //   puente   la computadora lee la pulsera y esta app le pregunta (puente.js)
 
-import { Puente, FaltaPin } from './puente.js?v=20261225-2115';
-import { Directo } from './directo.js?v=20261225-2115';
-import { crearGrafica, hora } from './grafica.js?v=20261225-2115';
-import { limpiar, variabilidad, mediana, resumen } from './metricas.js?v=20261225-2115';
-import { resumenDelDia, recuperacion, cargaDelDia, nivelDeCarga, AJUSTES_BASE, ZONAS } from './resumen.js?v=20261225-2115';
-import { Nube, fechaLocal, esDireccionDeGuion } from './nube.js?v=20261225-2115';
-import { versionEnUso, versionPublicada, direccionActualizada, textoDeVersion } from './version.js?v=20261225-2115';
+import { Puente, FaltaPin } from './puente.js?v=20261225-2126';
+import { Directo } from './directo.js?v=20261225-2126';
+import { crearGrafica, hora } from './grafica.js?v=20261225-2126';
+import { limpiar, variabilidad, mediana, resumen } from './metricas.js?v=20261225-2126';
+import { resumenDelDia, recuperacion, cargaDelDia, nivelDeCarga, AJUSTES_BASE, ZONAS } from './resumen.js?v=20261225-2126';
+import { Nube, fechaLocal, esDireccionDeGuion } from './nube.js?v=20261225-2126';
+import { versionEnUso, versionPublicada, direccionActualizada, textoDeVersion } from './version.js?v=20261225-2126';
 
 const $ = (id) => document.getElementById(id);
 const parametros = new URLSearchParams(location.search);
@@ -758,7 +758,7 @@ $('nube-quitar')?.addEventListener('click', async () => {
 // solo se recuerda qué se le pidió, para mostrarlo; quien manda es la pulsera.
 
 const CASILLA_ALARMA = 1, CASILLA_TEMPORIZADOR = 2;      // de las seis que tiene la pulsera
-let alarmas = { alarma: null, temporizador: null, sono: null, fin: null };
+let alarmas = { alarma: null, temporizador: null, sono: null, fin: null, intensidad: 100 };      // intensidad: fuerza de la vibración, en %
 let mensajeDeAlarma = null;
 let ordenEnCurso = false;
 
@@ -793,9 +793,12 @@ function pintarAlarma() {
 
   const dl = $('alarma-datos');
   dl.textContent = '';
-  fila(dl, 'Alarma', alarmas.alarma ? cuando(alarmas.alarma.unix) : 'Sin alarma');
+  const fuerza = (a) => (a.intensidad && a.intensidad !== 100 ? ` · al ${a.intensidad} %` : '');
+  fila(dl, 'Alarma', alarmas.alarma ? cuando(alarmas.alarma.unix) + fuerza(alarmas.alarma) : 'Sin alarma');
   fila(dl, 'Temporizador', alarmas.temporizador
-    ? `termina a las ${hora(alarmas.temporizador.unix * 1000)} (${enCuanto(alarmas.temporizador.unix - ahora)})` : 'Sin temporizador');
+    ? `termina a las ${hora(alarmas.temporizador.unix * 1000)} (${enCuanto(alarmas.temporizador.unix - ahora)})${fuerza(alarmas.temporizador)}` : 'Sin temporizador');
+  const selector = $('vibracion-fuerza');
+  if (selector && document.activeElement !== selector) selector.value = String(alarmas.intensidad);
   if (alarmas.sono) {
     const f = alarmas.fin && alarmas.fin.ts >= alarmas.sono && alarmas.fin.ts - alarmas.sono < 150e3 ? alarmas.fin : null;
     fila(dl, 'Según la pulsera', `sonó el ${fechaYHora(alarmas.sono)}${f ? (f.causa === 2 ? ' y se apagó con doble golpe' : ' y se apagó sola') : ''}`);
@@ -820,9 +823,16 @@ async function ordenar(accion) {
   pintarAlarma();
 }
 
+$('vibracion-fuerza')?.addEventListener('change', (evento) => {
+  const valor = Number(evento.target.value);
+  if (![100, 80, 60, 40, 20].includes(valor)) return;
+  alarmas.intensidad = valor;
+  guardarAlarmas();
+});
+
 $('vibrar-probar')?.addEventListener('click', () => ordenar(async () => {
-  const r = await fuente.vibrar(2);
-  return r.ok ? `${r.texto} Debió vibrar dos veces.` : r.texto;
+  const r = await fuente.vibrar(2, alarmas.intensidad);
+  return r.ok ? `${r.texto} Debió vibrar dos veces, al ${alarmas.intensidad} %.` : r.texto;
 }));
 
 $('alarma-poner')?.addEventListener('click', () => ordenar(async () => {
@@ -832,9 +842,9 @@ $('alarma-poner')?.addEventListener('click', () => ordenar(async () => {
   d.setHours(h, m, 0, 0);
   if (d.getTime() < Date.now() + 60e3) d.setDate(d.getDate() + 1);       // esa hora ya pasó hoy: es para mañana
   const unix = Math.floor(d.getTime() / 1000);
-  const r = await fuente.ponerAlarma(CASILLA_ALARMA, unix);
+  const r = await fuente.ponerAlarma(CASILLA_ALARMA, unix, alarmas.intensidad);
   if (!r.ok) return r.texto;
-  alarmas.alarma = { unix };
+  alarmas.alarma = { unix, intensidad: alarmas.intensidad };
   await guardarAlarmas();
   return `La pulsera guardó la alarma para ${cuando(unix)}.`;
 }));
@@ -843,9 +853,9 @@ $('temporizador-poner')?.addEventListener('click', () => ordenar(async () => {
   const minutos = Number($('temporizador-min').value);
   if (!Number.isInteger(minutos) || minutos < 1 || minutos > 720) return 'El temporizador va de 1 a 720 minutos.';
   const unix = Math.floor(Date.now() / 1000) + minutos * 60;
-  const r = await fuente.ponerAlarma(CASILLA_TEMPORIZADOR, unix);
+  const r = await fuente.ponerAlarma(CASILLA_TEMPORIZADOR, unix, alarmas.intensidad);
   if (!r.ok) return r.texto;
-  alarmas.temporizador = { unix };
+  alarmas.temporizador = { unix, intensidad: alarmas.intensidad };
   await guardarAlarmas();
   return `La pulsera guardó el temporizador: vibra a las ${hora(unix * 1000)}.`;
 }));
@@ -1077,7 +1087,7 @@ async function buscarPuente() {
 async function elegirFuente() {
   const confirmar = async (nombre) => confirm(`¿Leer «${nombre}»? Confirma que es tu pulsera y no la de otra persona.`);
   if (DEMO) {
-    const { BluetoothSimulado } = await import('./simulada.js?v=20261225-2115');
+    const { BluetoothSimulado } = await import('./simulada.js?v=20261225-2126');
     const simulada = new BluetoothSimulado({ dias: 5, porTramo: 600, pedazo: 4096, recordar: 'noren-demo-pulsera' });
     return Directo.crear({ bluetooth: simulada, base: 'noren-demo' });
   }

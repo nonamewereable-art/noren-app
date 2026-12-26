@@ -182,6 +182,11 @@ async function correr() {
   await hasta(() => d.e.historial.fase === 'al-dia');
   let orden = await d.vibrar(2);
   igual([orden.ok, orden.estado, sim.vibraciones], [true, 5, [2]], 'Vibrar: la pulsera lo acepta, confirma que se reprodujo y le llegaron dos pulsos');
+  orden = await d.vibrar(1, 40);
+  igual([orden.ok, sim.efectos], [true, [47, 50]], 'La fuerza de la vibración viaja en la orden: 100 % de fábrica y 40 % al pedirlo');
+  await d.ponerAlarma(3, ahora8 + 900, 20);
+  igual([sim.efectos[2], (await d.quitarAlarma(3)).ok], [51, true], 'La alarma se guarda con la fuerza elegida (20 %)');
+  sim.vibraciones.length = 0; sim.vibraciones.push(2);
   orden = await d.ponerAlarma(1, ahora8 + 120);
   igual([orden.ok, (await d.leerAlarma(1)).unix, (await d.leerAlarma(2)).unix], [true, ahora8 + 120, null], 'Poner alarma: queda en su casilla y las demás siguen vacías');
   orden = await d.ponerAlarma(2, ahora8 - 5);

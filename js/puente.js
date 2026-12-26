@@ -4,7 +4,7 @@
 // Otra fuente (por ejemplo, Bluetooth directo desde el navegador) puede ofrecer estos
 // mismos métodos y eventos y la app no cambia.
 
-import { variabilidadPorTramos } from './metricas.js?v=20261225-2115';
+import { variabilidadPorTramos } from './metricas.js?v=20261225-2126';
 
 export class FaltaPin extends Error {}
 

@@ -50,6 +50,17 @@ for (const mal of [() => w.vibrar(1, 0), () => w.vibrar(1, 9), () => w.vibrar(1,
   assert.throws(mal, `dejó pasar ${mal}`);
 }
 assert.equal(typeof w.probarAlarma, 'undefined');           // «probar alarma» (68) borra la guardada: no existe aquí
+
+// Fuerza de la vibración: cambia solo el primer byte de efecto (47 a 51 en la biblioteca
+// del chip: zumbido al 100, 80, 60, 40 y 20 %); la pausa y lo demás quedan igual.
+assert.deepEqual(w.INTENSIDADES.map((i) => w.vibrar(1, 1, i)[12]), [47, 48, 49, 50, 51]);
+assert.deepEqual(w.INTENSIDADES.map((i) => w.ponerAlarma(1, 1, 1800000000, 30, i)[19]), [47, 48, 49, 50, 51]);
+assert.equal(w.aHex(w.vibrar(1, 1, 100)), w.aHex(w.vibrar(1, 1)));                       // sin decir nada, la de fábrica
+assert.deepEqual([...w.vibrar(1, 2, 40).subarray(11, 23)], [1, 50, 0x98, 0, 0, 0, 0, 0, 0, 0, 0, 1]);
+assert.deepEqual([...w.ponerAlarma(1, 2, 1800000000, 30, 20).subarray(19, 32)], [51, 0x98, 0, 0, 0, 0, 0, 0, 0, 0, 7, 30, 0]);
+for (const mal of [() => w.vibrar(1, 1, 50), () => w.vibrar(1, 1, 0), () => w.vibrar(1, 1, '60'), () => w.ponerAlarma(1, 1, 1800000000, 30, 10), () => w.ponerAlarma(1, 1, 1800000000, 30, null)]) {
+  assert.throws(mal, `dejó pasar ${mal}`);
+}
 console.log('vibración y alarma: 6 tramas iguales a las de referencia; lo inválido, rechazado');
 
 // ── Eventos: uno real de una 5.0 (doble golpe) y uno fabricado con datos ──

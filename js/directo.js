@@ -7,9 +7,9 @@
 // Dónde funciona: Chrome y Edge (Android, Windows, Mac) y, en iPhone, la app Bluefy.
 // Safari no tiene Web Bluetooth.
 
-import * as w from './whoop5.js?v=20261225-2115';
-import { abrirAlmacen } from './almacen.js?v=20261225-2115';
-import { Historial, recuperar } from './historial.js?v=20261225-2115';
+import * as w from './whoop5.js?v=20261225-2126';
+import { abrirAlmacen } from './almacen.js?v=20261225-2126';
+import { Historial, recuperar } from './historial.js?v=20261225-2126';
 
 const ENTRE_BAJADAS = 10 * 60e3;          // con la app abierta, cada cuánto se revisa el historial
 const ENTRE_VOLCADOS = 30e3;              // cada cuánto se guarda lo captado en vivo
@@ -257,14 +257,14 @@ export class Directo extends EventTarget {
     return { ok: false, texto: 'La pulsera no contestó a la orden.', estado: null, cuerpo: r.cuerpo };
   }
 
-  /** Vibra ahora (1 a 8 pulsos). */
-  vibrar(pulsos = 1) {
-    return this._orden(w.VIBRAR, (s) => w.vibrar(s, pulsos), 'La pulsera aceptó la orden de vibrar.', 15e3);
+  /** Vibra ahora (1 a 8 pulsos) con esa fuerza (100, 80, 60, 40 o 20). */
+  vibrar(pulsos = 1, intensidad = 100) {
+    return this._orden(w.VIBRAR, (s) => w.vibrar(s, pulsos, intensidad), 'La pulsera aceptó la orden de vibrar.', 15e3);
   }
 
-  /** Guarda una alarma en la casilla (1 a 6) para el instante `unix` (segundos). Suena una vez. */
-  ponerAlarma(casilla, unix) {
-    return this._orden(w.PONER_ALARMA, (s) => w.ponerAlarma(s, casilla, unix), 'La pulsera guardó la alarma.');
+  /** Guarda una alarma en la casilla (1 a 6) para el instante `unix` (segundos). Suena una vez, con esa fuerza. */
+  ponerAlarma(casilla, unix, intensidad = 100) {
+    return this._orden(w.PONER_ALARMA, (s) => w.ponerAlarma(s, casilla, unix, 30, intensidad), 'La pulsera guardó la alarma.');
   }
 
   /** Borra la alarma de una casilla. */
