@@ -12,7 +12,7 @@
 //   evento  avisos de la pulsera (batería, muñeca, carga…)
 //   meta    ajustes y totales
 
-import { bloqueVacio, ponerHistorial, ponerVivo, contar, resumirHora, juntarMinutos, juntarHrv5, SEG_HORA } from './bloques.js?v=20261226-1202';
+import { bloqueVacio, ponerHistorial, ponerVivo, contar, resumirHora, juntarMinutos, juntarHrv5, SEG_HORA } from './bloques.js?v=20261228-1706';
 
 const VERSION = 1;
 const DIAS_DE_CRUDO = 14;

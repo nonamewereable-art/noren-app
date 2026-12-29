@@ -208,6 +208,9 @@ main {
 .datos:empty { display: none; }
 #nube-datos:not(:empty) ~ .campos, #nube-datos:not(:empty) ~ .acciones, #nube-datos:not(:empty) ~ .casilla { margin-top: 14px; }
 #alarma-datos:not(:empty) ~ .campos, .campos + .acciones { margin-top: 14px; }
+#movimiento-vista { margin-top: 14px; display: grid; gap: 8px; }
+#movimiento-vista[hidden] { display: none; }
+#movimiento-vista + .acciones { margin-top: 14px; }
 .etiqueta {
   display: inline-block; margin-left: 6px; padding: 2px 8px; border-radius: 999px; vertical-align: 1px;
   font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase;

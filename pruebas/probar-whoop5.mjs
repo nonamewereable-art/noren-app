@@ -5,6 +5,7 @@
 
 import assert from 'node:assert/strict';
 import * as w from '../js/whoop5.js';
+import { resumirMovimiento } from '../js/movimiento.js';
 
 const deHex = (h) => Uint8Array.from(h.match(/../g), (x) => parseInt(x, 16));
 
@@ -27,7 +28,8 @@ assert.equal(w.aHex(w.ponerReloj(9, 1790000000)), 'aa0110000001e0d123090a803bb16
 console.log('codificador: 8 tramas iguales a las de referencia');
 
 // ── Solo lectura: los comandos peligrosos no se pueden armar ──
-for (const prohibido of [23, 25, 33, 29, 32, 15, 142, 143, 144, 155, 10, 3, 14, 119, 19, 66, 67, 68, 69, 79, 122, 141]) {
+for (const prohibido of [23, 25, 33, 29, 32, 15, 142, 143, 144, 155, 10, 3, 14, 119, 19, 66, 67, 68, 69, 79, 122, 141,
+  81, 82, 105, 106, 107, 108, 120, 150, 153, 154]) {
   assert.throws(() => w.armar(1, prohibido), `dejó pasar el comando ${prohibido}`);
 }
 console.log('comandos fuera de la lista: rechazados');
@@ -62,6 +64,56 @@ for (const mal of [() => w.vibrar(1, 1, 50), () => w.vibrar(1, 1, 0), () => w.vi
   assert.throws(mal, `dejó pasar ${mal}`);
 }
 console.log('vibración y alarma: 6 tramas iguales a las de referencia; lo inválido, rechazado');
+
+// ── Señal completa de movimiento: órdenes y lector ──
+// La trama de «encender el envío en vivo» con secuencia F1 es la que publica Dofek de una captura real.
+assert.equal(w.aHex(w.movimientoEnVivo(0xF1, true)), 'aa010c000001e74123f16a010100000058e961fc');
+assert.deepEqual([...w.movimientoEnVivo(7, false).subarray(8, 16)], [w.T_COMANDO, 7, 106, 1, 0, 0, 0, 0]);
+assert.deepEqual([...w.pararCaptura(8).subarray(8, 12)], [w.T_COMANDO, 8, 82, 1]);
+assert.deepEqual([...w.empezarCaptura(9).subarray(8, 12)], [w.T_COMANDO, 9, 81, 1]);
+assert.deepEqual([...w.movimientoAlHistorial(10, true).subarray(8, 16)], [w.T_COMANDO, 10, 105, 1, 1, 0, 0, 0]);      // cinco bytes rellenados a ocho
+assert.deepEqual([...w.movimientoAlHistorial(11, false).subarray(8, 16)], [w.T_COMANDO, 11, 105, 1, 0, 0, 0, 0]);
+for (const t of [w.movimientoEnVivo(1, true), w.movimientoEnVivo(1, false), w.pararCaptura(1), w.empezarCaptura(1), w.movimientoAlHistorial(1, true), w.movimientoAlHistorial(1, false)]) {
+  assert.equal(t.length % 4, 0);                               // rellenadas a múltiplo de 4: sin relleno la pulsera no contesta
+  assert.equal(new w.Ensamblador().recibir(t).length, 1);      // los dos CRC cuadran
+}
+for (const mal of [() => w.movimientoEnVivo(1), () => w.movimientoEnVivo(1, 1), () => w.movimientoEnVivo(1, 'si'), () => w.movimientoAlHistorial(1), () => w.movimientoAlHistorial(1, 0)]) assert.throws(mal);
+// Lo que a propósito no existe: óptico, giroscopio y lo que deja ajustes permanentes.
+for (const nombre of ['opticoEnVivo', 'modoGiroscopio', 'persistirMovimiento', 'ponerConfiguracion']) assert.equal(typeof w[nombre], 'undefined');
+
+function movimiento({ tipo = w.T_CRUDO, numero, reloj, fraccion = 0, nAcel = 100, nGiro = 100, acel = () => [0, 0, 0], giro = () => [0, 0, 0] }) {
+  const cuerpo = new Uint8Array(w.LARGO_MOVIMIENTO - 12);
+  const v = new DataView(cuerpo.buffer);
+  cuerpo[0] = tipo; cuerpo[1] = w.DISPOSICION_MOVIMIENTO; cuerpo[2] = 0x80;
+  v.setUint32(11 - 8, numero, true); v.setUint32(15 - 8, reloj, true); v.setUint16(19 - 8, fraccion, true);
+  v.setUint16(22 - 8, 100, true); v.setUint16(24 - 8, nAcel, true); cuerpo[26 - 8] = 3;
+  v.setUint16(628 - 8, 100, true); v.setUint16(630 - 8, nGiro, true); cuerpo[632 - 8] = 5;
+  for (let k = 0; k < 100; k++) {
+    acel(k).forEach((crudo, eje) => v.setInt16(28 - 8 + 200 * eje + 2 * k, crudo, true));
+    giro(k).forEach((crudo, eje) => v.setInt16(640 - 8 + 200 * eje + 2 * k, crudo, true));
+  }
+  return w.armarTrama(cuerpo, false);
+}
+const m1 = movimiento({ numero: 77, reloj: 1_800_000_000, fraccion: 16384, acel: (k) => [4096, -2048, k], giro: (k) => [16384, -32768, k] });
+assert.equal(m1.length, w.LARGO_MOVIMIENTO);
+assert.ok(w.esMovimiento(m1));
+assert.ok(w.esMovimiento(movimiento({ tipo: w.T_HISTORIAL, numero: 1, reloj: 5 })));      // la misma forma, guardada en el historial
+assert.ok(!w.esMovimiento(new Uint8Array(124).fill(0)));
+const s1 = w.leerMovimiento(m1);
+assert.deepEqual([s1.enVivo, s1.numero, s1.reloj, s1.fraccion, s1.acel.n, s1.giro.n], [true, 77, 1_800_000_000, 0.5, 100, 100]);
+assert.deepEqual([s1.acel.x[0], s1.acel.y[99], s1.acel.z[40]], [1, -0.5, 40 / 4096].map(Math.fround));      // 4096 = 1 g
+assert.deepEqual([s1.giro.x[3], s1.giro.y[3], s1.giro.z[40]], [1000, -2000, 40 * 2000 / 32768].map(Math.fround));   // 32768 = 2000 grados por segundo
+// Cada sensor dice cuántas muestras trae: solo se leen esas.
+const s2 = w.leerMovimiento(movimiento({ numero: 78, reloj: 1_800_000_001, nAcel: 60, nGiro: 0, acel: () => [0, 4096, 0] }));
+assert.deepEqual([s2.acel.n, s2.acel.y.length, s2.giro.n, s2.giro.x.length], [60, 60, 0, 0]);
+// Resumen de una captura: dos segundos quietos (1 g hacia y), con un giro de 500 grados por segundo.
+const quieta = (numero, reloj) => movimiento({ numero, reloj, acel: () => [0, 4096, 0], giro: (k) => [k === 10 ? 8192 : 0, 0, 0] });
+const res = resumirMovimiento([quieta(2, 1_800_000_011), r1ParaMezclar(), quieta(1, 1_800_000_010)]);
+assert.deepEqual([res.segundos, res.otras, res.muestrasAcel, res.muestrasGiro, res.tamanoMedio, res.giroMaximo, res.desde], [2, 1, 200, 200, 1, 500, 1_800_000_010]);
+assert.deepEqual([res.serie.t.length, res.serie.t[0], res.serie.t[100], res.serie.t[199] - res.serie.t[198]], [200, 1_800_000_010_000, 1_800_000_011_000, 10]);
+assert.deepEqual(resumirMovimiento([]), { segundos: 0, otras: 0, muestrasAcel: 0, muestrasGiro: 0, tamanoMedio: null, giroMaximo: null, desde: null, serie: { t: [], tamano: [] } });
+function r1ParaMezclar() { const c = new Uint8Array(112); c[0] = w.T_HISTORIAL; c[1] = w.DISPOSICION_SEGUNDO; return w.armarTrama(c, false); }
+console.log('señal de movimiento: 6 órdenes bien armadas (una igual a la de referencia), lector y resumen');
 
 // ── Eventos: uno real de una 5.0 (doble golpe) y uno fabricado con datos ──
 const golpe = w.leerEvento(deHex('aa0110000100208130340e008089266a3d2a000030b8df92'));
@@ -134,5 +186,8 @@ const e2 = new w.Ensamblador();
 const tramas2 = [...e2.recibir(mala), ...e2.recibir(fin)];
 assert.equal(tramas2.length, 1);
 assert.equal(tramas2[0][8], w.T_META);
+const e3 = new w.Ensamblador(), larga = [];
+for (let i = 0; i < m1.length; i += 185) larga.push(...e3.recibir(m1.subarray(i, i + 185)));
+assert.deepEqual([larga.length, w.aHex(larga[0]) === w.aHex(m1)], [1, true]);            // 1,244 bytes en pedazos de 185
 console.log('ensamblador: tramas partidas, con basura y dañadas');
 console.log('TODO BIEN');

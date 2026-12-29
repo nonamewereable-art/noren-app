@@ -5,17 +5,18 @@
 //   directo  esta app habla con la pulsera por Bluetooth y guarda todo aquí (directo.js)
 //   puente   la computadora lee la pulsera y esta app le pregunta (puente.js)
 
-import { Puente, FaltaPin } from './puente.js?v=20261226-1202';
-import { Directo } from './directo.js?v=20261226-1202';
-import { crearGrafica, hora } from './grafica.js?v=20261226-1202';
-import { limpiar, variabilidad, mediana, resumen } from './metricas.js?v=20261226-1202';
-import { resumenDelDia, recuperacion, cargaDelDia, nivelDeCarga, AJUSTES_BASE, ZONAS, VERSION_DEL_CALCULO } from './resumen.js?v=20261226-1202';
-import { Nube, fechaLocal, esDireccionDeGuion } from './nube.js?v=20261226-1202';
-import { versionEnUso, versionPublicada, direccionActualizada, textoDeVersion } from './version.js?v=20261226-1202';
+import { Puente, FaltaPin } from './puente.js?v=20261228-1706';
+import { Directo } from './directo.js?v=20261228-1706';
+import { crearGrafica, hora } from './grafica.js?v=20261228-1706';
+import { limpiar, variabilidad, mediana, resumen } from './metricas.js?v=20261228-1706';
+import { resumenDelDia, recuperacion, cargaDelDia, nivelDeCarga, AJUSTES_BASE, ZONAS, VERSION_DEL_CALCULO } from './resumen.js?v=20261228-1706';
+import { Nube, fechaLocal, esDireccionDeGuion } from './nube.js?v=20261228-1706';
+import { versionEnUso, versionPublicada, direccionActualizada, textoDeVersion } from './version.js?v=20261228-1706';
 
 const $ = (id) => document.getElementById(id);
 const parametros = new URLSearchParams(location.search);
 const DEMO = parametros.has('demo');
+const PRUEBAS = parametros.has('pruebas');      // ?pruebas: enseña las tarjetas de prueba que no son para el uso diario
 const EN_ESTA_COMPU = /^(localhost|127\.0\.0\.1)$/.test(location.hostname);     // la app servida para desarrollo
 
 const VENTANA_PULSO = 5 * 60e3;     // lo que muestra la gráfica en vivo
@@ -646,7 +647,9 @@ async function pintarPulsera() {
     if (totales.ultima) fila(t, 'Última lectura', fechaYHora(totales.ultima));
   }
   pintarNube();
+  pintarEntrenamiento();
   pintarAlarma();
+  pintarMovimiento();
   pintarVersion();
   if (directo && fuente.almacen) {
     const espacio = await fuente.almacen.espacio();
@@ -806,7 +809,7 @@ function pintarAlarma() {
   $('alarma-nota').textContent = mensajeDeAlarma || (conectada
     ? 'La alarma se guarda en la pulsera: vibra a esa hora aunque el teléfono no esté cerca, suena una sola vez y se apaga con doble golpe.'
     : 'Conecta la pulsera para poner o quitar alarmas. Las que ya tiene guardadas suenan aunque el teléfono no esté.');
-  const libre = conectada && !bajando && !ordenEnCurso;
+  const libre = conectada && !bajando && !ordenEnCurso && !capturando;
   for (const id of ['alarma-poner', 'temporizador-poner', 'vibrar-probar', 'alarma-quitar', 'temporizador-quitar']) $(id).disabled = !libre;
   $('alarma-quitar').hidden = !alarmas.alarma;
   $('temporizador-quitar').hidden = !alarmas.temporizador;
@@ -877,6 +880,240 @@ function alAvisoDeLaPulsera(aviso) {
   else return;
   guardarAlarmas();
   if (vista === 'pulsera') pintarAlarma();
+}
+
+// ─────────────────────────── entrenamiento (en pruebas) ──────────────────────────
+// «Iniciar entrenamiento» le pide a la pulsera que guarde la señal completa de movimiento
+// (100 muestras por segundo) en su memoria mientras dure; «Terminar» la manda a parar, lo
+// comprueba y baja el historial, que es donde viene lo grabado. Quien manda es la pulsera:
+// aquí se enseña lo que contestó, sin dar nada por hecho.
+
+let mensajeDeEntrenamiento = null;
+
+function duracionCorta(ms) {
+  const m = Math.max(0, Math.round(ms / 60000));
+  return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`;
+}
+
+function senalDeEntrenamiento(a) {
+  if (!a) return 'sin datos';
+  if (a.graba) return a.enVivo ? 'grabando: llega la señal completa' : 'grabando: la memoria se llena más rápido';
+  return a.aceptadas ? 'la pulsera aceptó, pero no pude comprobar que grabe' : 'la pulsera no aceptó: se guarda lo de siempre';
+}
+
+function pintarEntrenamiento() {
+  const tarjeta = $('tarjeta-entrenamiento');
+  if (!tarjeta) return;            // página guardada de una versión anterior, sin esta tarjeta
+  tarjeta.hidden = !directo || typeof fuente.iniciarEntrenamiento !== 'function';
+  if (tarjeta.hidden) return;
+  const e = fuente.ent || {};
+  const conectada = Boolean(lector) && lector.fase === 'conectado';
+  const dl = $('entrenamiento-datos');
+  dl.textContent = '';
+  if (e.activo) {
+    fila(dl, 'En curso desde', `${hora(e.inicio)} · ${duracionCorta(Date.now() - e.inicio)}`);
+    fila(dl, 'Señal completa', senalDeEntrenamiento(e.arranque));
+  } else if (e.fin) {
+    fila(dl, 'Último', `${fechaYHora(e.inicio)} · ${duracionCorta(e.fin - e.inicio)}`);
+    fila(dl, 'Señal completa', senalDeEntrenamiento(e.arranque));
+    fila(dl, 'Paro', e.paro && e.paro.confirmado ? 'confirmado' : 'SIN CONFIRMAR');
+  }
+  $('entrenamiento-nota').textContent = mensajeDeEntrenamiento || (e.activo
+    ? (conectada ? 'Entrenamiento en curso. Puedes cerrar la app y alejarte del teléfono. Al terminar, vuelve a conectar y toca Terminar.' : 'Entrenamiento en curso. Conecta la pulsera para terminarlo.')
+    : conectada ? 'Tócalo antes de empezar: le pide a la pulsera que guarde la señal completa de movimiento (100 muestras por segundo) mientras entrenas. Al terminar toca Terminar y deja la app abierta mientras baja el historial. Es una prueba: no se había hecho en tu pulsera.'
+      : 'Conecta la pulsera para iniciar un entrenamiento.');
+  const libre = conectada && !ordenEnCurso && !capturando;
+  $('entrenamiento-iniciar').hidden = Boolean(e.activo);
+  $('entrenamiento-iniciar').disabled = !libre;
+  $('entrenamiento-terminar').hidden = !e.activo;
+  $('entrenamiento-terminar').disabled = !libre;
+  $('entrenamiento-parar').hidden = Boolean(e.activo) || !(e.fin && e.paro && !e.paro.confirmado);
+  $('entrenamiento-parar').disabled = !libre;
+}
+
+/** Manda una orden de entrenamiento y enseña lo que pasó. `accion(avisar)` devuelve el texto final. */
+async function ordenDeEntrenamiento(inicial, accion) {
+  if (!fuente || capturando || ordenEnCurso) return;
+  capturando = true;
+  mensajeDeEntrenamiento = inicial;
+  pintarEntrenamiento(); pintarAlarma(); pintarMovimiento();
+  const avisar = (a) => {
+    mensajeDeEntrenamiento = a.fase === 'pidiendo' ? 'Avisando a la pulsera…'
+      : a.fase === 'comprobando' ? 'La pulsera contestó. Comprobando que esté grabando: tarda unos 12 segundos, no cierres la app.'
+        : 'Mandando parar y comprobando. Tarda unos 15 segundos; no cierres la app.';
+    $('entrenamiento-nota').textContent = mensajeDeEntrenamiento;
+  };
+  try { mensajeDeEntrenamiento = await accion(avisar); } catch (e) { mensajeDeEntrenamiento = e && e.message ? e.message : String(e); }
+  capturando = false;
+  pintarEntrenamiento(); pintarAlarma(); pintarMovimiento();
+}
+
+$('entrenamiento-iniciar')?.addEventListener('click', () => ordenDeEntrenamiento('Avisando a la pulsera…', async (avisar) => {
+  const a = (await fuente.iniciarEntrenamiento(avisar)).arranque;
+  if (a.graba) return 'Entrenamiento iniciado: la pulsera está guardando la señal completa. Ya puedes irte; al terminar, toca Terminar.';
+  if (a.aceptadas) return 'Entrenamiento iniciado. La pulsera aceptó las órdenes, pero no pude comprobar que esté guardando la señal completa; se sabrá al bajar el historial.';
+  return 'Entrenamiento iniciado, pero la pulsera no aceptó guardar la señal completa. Se guarda lo de siempre: un registro por segundo.';
+}));
+
+$('entrenamiento-terminar')?.addEventListener('click', () => ordenDeEntrenamiento('Mandando parar y comprobando. Tarda unos 15 segundos; no cierres la app.', async (avisar) => {
+  const e = await fuente.terminarEntrenamiento(avisar);
+  return e.paro.confirmado ? 'Entrenamiento terminado y paro confirmado. Deja la app abierta mientras baja el historial: ahí viene lo grabado.'
+    : 'Entrenamiento terminado, pero el paro NO quedó confirmado. Toca «Mandar parar otra vez».';
+}));
+
+$('entrenamiento-parar')?.addEventListener('click', () => ordenDeEntrenamiento('Mandando parar otra vez…', async () => {
+  const paro = await fuente.repetirParo();
+  return paro.confirmado ? 'El paro quedó confirmado.' : 'El paro sigue sin confirmarse. Vuelve a intentarlo en un momento.';
+}));
+
+setInterval(() => { if (vista === 'pulsera' && fuente && fuente.ent && fuente.ent.activo && !capturando) pintarEntrenamiento(); }, 30e3);
+
+// ─────────────────── señal completa de movimiento (en pruebas) ───────────────────
+// La pulsera mide a 100 muestras por segundo pero solo guarda un resumen por segundo. Aquí
+// se le piden unos segundos de la señal completa del acelerómetro y del giroscopio. Lo
+// delicado es el paro: si se pierde, la pulsera sigue mandando. Por eso la tarjeta dice
+// siempre si el paro quedó confirmado y deja mandarlo otra vez.
+
+const SEGUNDOS_DE_CAPTURA = 15;
+const RESPUESTAS_DE_MOVIMIENTO = { 0: 'rechazó la orden', 1: 'aceptó la orden', 2: 'dejó la orden en curso', 3: 'dice que no admite esta orden' };
+let movimiento = null;             // última captura: {respuesta, resumen, paro, guardado, cuando, ...}
+let mensajeDeMovimiento = null;
+let capturando = false;
+let gMovimiento = null, movimientoGraficado = null;
+
+async function cargarMovimiento() {
+  if (directo && fuente.almacen) movimiento = await fuente.almacen.leer('movimiento', null);
+}
+const guardarMovimiento = () => fuente.almacen.poner('movimiento', movimiento).catch(() => {});
+
+function textoDeParo(m) {
+  if (!m.paro) return 'no se llegó a mandar';
+  if (m.paro.confirmado) return `confirmado: ${m.resumen && m.resumen.segundos ? 'la señal dejó de llegar' : 'no llega ninguna señal'}${m.paro.intentos > 1 ? ` (al intento ${m.paro.intentos})` : ''}`;
+  if (m.cortada) return 'sin confirmar: se perdió la conexión';
+  return 'SIN CONFIRMAR: la señal seguía llegando';
+}
+
+/** Lo que pasó, en una frase, para la nota de la tarjeta. */
+function conclusionDeMovimiento(m) {
+  const r = m.resumen || {};
+  const paro = m.paro && m.paro.confirmado ? 'El paro quedó confirmado.'
+    : m.cortada ? 'Se perdió la conexión antes de confirmar el paro: vuelve a conectar y, si la señal sigue, la app la apaga sola.'
+      : 'El paro NO quedó confirmado: toca «Mandar parar otra vez».';
+  if (r.segundos) return `Llegaron ${r.segundos} s de señal. ${paro}`;
+  if (m.error) return `No se pudo capturar: ${m.error} ${paro}`;
+  if (m.respuesta === 1) {
+    return m.conSesion
+      ? `La pulsera aceptó las órdenes pero no mandó ninguna señal. Puede que sin membresía no la entregue. ${paro}`
+      : `La pulsera aceptó la orden pero no mandó ninguna señal. Puede que haga falta abrir antes una sesión de captura. ${paro}`;
+  }
+  if (m.respuesta == null) return `La pulsera no contestó a la orden y no mandó señal. ${paro}`;
+  return `La pulsera ${RESPUESTAS_DE_MOVIMIENTO[m.respuesta] || `contestó ${m.respuesta}`} y no mandó señal. ${paro}`;
+}
+
+function pintarMovimiento() {
+  const tarjeta = $('tarjeta-movimiento');
+  if (!tarjeta) return;            // página guardada de una versión anterior, sin esta tarjeta
+  tarjeta.hidden = !directo || !PRUEBAS || typeof fuente.capturarMovimiento !== 'function';
+  if (tarjeta.hidden) return;
+  const conectada = Boolean(lector) && lector.fase === 'conectado';
+  const bajando = Boolean(lector && lector.historial) && lector.historial.fase === 'bajando';
+  const m = movimiento;
+  const r = (m && m.resumen) || {};
+
+  const dl = $('movimiento-datos');
+  dl.textContent = '';
+  if (m) {
+    fila(dl, m.suelta ? 'Último aviso' : 'Última captura', fechaYHora(m.cuando));
+    if (!m.suelta) {
+      if (m.conSesion) fila(dl, 'Sesión de captura', m.sesion == null ? 'la pulsera no contestó' : `la pulsera ${RESPUESTAS_DE_MOVIMIENTO[m.sesion] || `contestó ${m.sesion}`}`);
+      fila(dl, 'Envío en vivo', m.respuesta == null ? 'la pulsera no contestó' : `la pulsera ${RESPUESTAS_DE_MOVIMIENTO[m.respuesta] || `contestó ${m.respuesta}`}`);
+      fila(dl, 'Señal recibida', r.segundos ? `${r.segundos} s` : 'ninguna');
+      if (r.segundos) {
+        fila(dl, 'Acelerómetro', `${num(r.muestrasAcel)} muestras · ${num(r.tamanoMedio, 2)} g de tamaño medio`);
+        fila(dl, 'Giroscopio', r.muestrasGiro ? `${num(r.muestrasGiro)} muestras · hasta ${num(r.giroMaximo)} grados por segundo` : 'sin muestras');
+      }
+    }
+    fila(dl, 'Paro', textoDeParo(m));
+    if (m.guardado) fila(dl, 'Guardado', `${num(m.guardado.bytes / 1024)} kB en este aparato${nube && nube.configurada ? '; se copia a Drive' : ''}`);
+  }
+  $('movimiento-nota').textContent = mensajeDeMovimiento || (conectada
+    ? `Le pide a la pulsera ${SEGUNDOS_DE_CAPTURA} segundos de la señal completa del acelerómetro y del giroscopio (100 muestras por segundo), la guarda y la manda a parar. Hazlo con la pulsera puesta y el teléfono cerca, y no cierres la app hasta que diga que el paro quedó confirmado.`
+    : 'Conecta la pulsera para pedirle la señal completa de movimiento.');
+
+  const libre = conectada && !bajando && !ordenEnCurso && !capturando;
+  $('movimiento-capturar').disabled = !libre;
+  // El segundo intento solo se ofrece cuando el primero fue aceptado y no llegó nada.
+  const sinSenal = Boolean(m) && !m.suelta && !m.conSesion && m.respuesta === 1 && !r.segundos && Boolean(m.paro && m.paro.confirmado);
+  $('movimiento-sesion').hidden = !sinSenal;
+  $('movimiento-sesion').disabled = !libre;
+  $('movimiento-parar').hidden = !(m && m.paro && !m.paro.confirmado);
+  $('movimiento-parar').disabled = !libre;
+
+  const serie = r.serie;
+  const hay = Boolean(serie && serie.t && serie.t.length);
+  $('movimiento-vista').hidden = !hay;
+  if (hay && movimientoGraficado !== m.cuando) {
+    if (!gMovimiento) {
+      gMovimiento = crearGrafica($('movimiento-grafica'), {
+        alto: 170, nombre: 'Tamaño de la aceleración', unidad: 'g', decimales: 2, rangoMinimo: 0.4, huecoMs: 1500, segundos: true,
+        vacio: 'Sin señal.',
+        tabla: (d) => ({ columnas: ['Hora', 'Tamaño (g)'], filas: d.x.filter((_, i) => i % 10 === 0).map((x, k) => [hora(x, true), num(d.y[k * 10], 2)]) }),
+      });
+    }
+    gMovimiento.pintar({ x: serie.t, y: serie.tamano });
+    movimientoGraficado = m.cuando;
+  }
+}
+
+async function capturarMovimiento(conSesion) {
+  if (!fuente || capturando || ordenEnCurso) return;
+  capturando = true;
+  mensajeDeMovimiento = 'Pidiendo la señal a la pulsera…';
+  pintarMovimiento(); pintarAlarma();
+  try {
+    movimiento = await fuente.capturarMovimiento(SEGUNDOS_DE_CAPTURA, (a) => {
+      mensajeDeMovimiento = a.fase === 'pidiendo' ? 'Pidiendo la señal a la pulsera…'
+        : a.fase === 'capturando' ? (a.tramas ? `Capturando: llegaron ${a.tramas} s, faltan ${a.resto}. No cierres la app.` : 'La pulsera contestó; esperando a que llegue la señal…')
+          : 'Mandando parar y comprobando que la señal deje de llegar. Tarda unos 15 segundos; no cierres la app.';
+      $('movimiento-nota').textContent = mensajeDeMovimiento;
+    }, conSesion);
+    mensajeDeMovimiento = conclusionDeMovimiento(movimiento);
+    if (movimiento.guardado && nube && nube.configurada) nube.subir();
+  } catch (e) {
+    mensajeDeMovimiento = e && e.message ? e.message : String(e);
+  }
+  capturando = false;
+  pintarMovimiento(); pintarAlarma();
+}
+
+$('movimiento-capturar')?.addEventListener('click', () => capturarMovimiento(false));
+$('movimiento-sesion')?.addEventListener('click', () => capturarMovimiento(true));
+
+$('movimiento-parar')?.addEventListener('click', async () => {
+  if (!fuente || capturando || ordenEnCurso) return;
+  capturando = true;
+  mensajeDeMovimiento = 'Mandando parar y comprobando que la señal deje de llegar…';
+  pintarMovimiento(); pintarAlarma();
+  try {
+    const paro = await fuente.pararMovimiento();
+    movimiento = { ...(movimiento || { suelta: true, cuando: Date.now() }), paro, cortada: false };
+    await guardarMovimiento();
+    mensajeDeMovimiento = paro.confirmado ? 'El paro quedó confirmado: la señal dejó de llegar.' : 'El paro sigue sin confirmarse. Aleja el teléfono un momento, vuelve a conectar e inténtalo otra vez.';
+  } catch (e) {
+    mensajeDeMovimiento = e && e.message ? e.message : String(e);
+  }
+  capturando = false;
+  pintarMovimiento(); pintarAlarma();
+});
+
+/** La pulsera estaba mandando señal sin que nadie se la pidiera y la app la mandó a parar. */
+function alMovimientoSuelto(aviso) {
+  movimiento = { ...(movimiento || { suelta: true }), cuando: movimiento && !movimiento.suelta ? movimiento.cuando : aviso.ts, paro: aviso.paro, cortada: false };
+  guardarMovimiento();
+  mensajeDeMovimiento = aviso.paro.confirmado
+    ? 'La pulsera estaba mandando señal sin que se la pidieran (quedó encendida de antes). La app la mandó a parar y el paro quedó confirmado.'
+    : 'La pulsera está mandando señal sin que se la pidan y el paro NO quedó confirmado. Toca «Mandar parar otra vez».';
+  if (vista === 'pulsera') pintarMovimiento();
 }
 
 function pintarCandidatos(candidatos) {
@@ -1058,6 +1295,8 @@ function escucharFuente() {
     if (vista === 'ahora') pintarAhora();
   });
   fuente.addEventListener('aviso', (e) => alAvisoDeLaPulsera(e.detail));
+  fuente.addEventListener('movimiento', (e) => alMovimientoSuelto(e.detail));
+  fuente.addEventListener('entrenamiento', () => { if (vista === 'pulsera') pintarEntrenamiento(); });
   fuente.addEventListener('candidatos', (e) => { if (vista === 'pulsera' && lector && !lector.elegido) pintarCandidatos(e.detail.candidatos); });
   fuente.addEventListener('enlace', async (e) => {
     enlaceAbierto = e.detail.abierto;
@@ -1087,8 +1326,9 @@ async function buscarPuente() {
 async function elegirFuente() {
   const confirmar = async (nombre) => confirm(`¿Leer «${nombre}»? Confirma que es tu pulsera y no la de otra persona.`);
   if (DEMO) {
-    const { BluetoothSimulado } = await import('./simulada.js?v=20261226-1202');
-    const simulada = new BluetoothSimulado({ dias: 5, porTramo: 600, pedazo: 4096, recordar: 'noren-demo-pulsera' });
+    const { BluetoothSimulado } = await import('./simulada.js?v=20261228-1706');
+    // ?demo=1&pide-sesion: la pulsera simulada solo manda la señal de movimiento si antes se le abre una sesión de captura
+    const simulada = new BluetoothSimulado({ dias: 5, porTramo: 600, pedazo: 4096, recordar: 'noren-demo-pulsera', pideSesion: parametros.has('pide-sesion') });
     return Directo.crear({ bluetooth: simulada, base: 'noren-demo' });
   }
   hayPuenteCerca = await buscarPuente();
@@ -1137,6 +1377,7 @@ async function arrancar() {
     nube.addEventListener('estado', () => { if (vista === 'pulsera') pintarNube(); });
   }
   await cargarAlarmas();
+  await cargarMovimiento();
   escucharFuente();
   await cargar();
   if (DEMO) conectar();

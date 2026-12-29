@@ -15,7 +15,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="iconos/icono-180.png">
 <link rel="icon" type="image/png" href="iconos/icono-192.png">
-<link rel="stylesheet" href="estilos.css?v=20261226-1202">
+<link rel="stylesheet" href="estilos.css?v=20261228-1706">
 </head>
 <body>
 
@@ -265,6 +265,19 @@
       </div>
     </div>
 
+    <div class="tarjeta" id="tarjeta-entrenamiento" hidden>
+      <div class="tarjeta-cabeza">
+        <h2>Entrenamiento <span class="etiqueta">en pruebas</span></h2>
+        <p class="nota" id="entrenamiento-nota" role="status"></p>
+      </div>
+      <dl class="datos" id="entrenamiento-datos"></dl>
+      <div class="acciones">
+        <button type="button" class="boton" id="entrenamiento-iniciar">Iniciar entrenamiento</button>
+        <button type="button" class="boton" id="entrenamiento-terminar" hidden>Terminar entrenamiento</button>
+        <button type="button" class="boton secundario" id="entrenamiento-parar" hidden>Mandar parar otra vez</button>
+      </div>
+    </div>
+
     <div class="tarjeta" id="tarjeta-alarma" hidden>
       <div class="tarjeta-cabeza">
         <h2>Alarma y temporizador <span class="etiqueta">en pruebas</span></h2>
@@ -295,6 +308,23 @@
         <button type="button" class="boton" id="vibrar-probar">Probar vibración</button>
         <button type="button" class="boton secundario" id="alarma-quitar" hidden>Quitar alarma</button>
         <button type="button" class="boton secundario" id="temporizador-quitar" hidden>Cancelar temporizador</button>
+      </div>
+    </div>
+
+    <div class="tarjeta" id="tarjeta-movimiento" hidden>
+      <div class="tarjeta-cabeza">
+        <h2>Señal completa de movimiento <span class="etiqueta">en pruebas</span></h2>
+        <p class="nota" id="movimiento-nota" role="status"></p>
+      </div>
+      <dl class="datos" id="movimiento-datos"></dl>
+      <div id="movimiento-vista" hidden>
+        <p class="nota">Tamaño de la aceleración durante la captura, en g. Con la muñeca quieta debe marcar cerca de 1.</p>
+        <div class="grafica" id="movimiento-grafica"></div>
+      </div>
+      <div class="acciones">
+        <button type="button" class="boton" id="movimiento-capturar">Capturar 15 s</button>
+        <button type="button" class="boton" id="movimiento-sesion" hidden>Intentar abriendo una sesión de captura</button>
+        <button type="button" class="boton secundario" id="movimiento-parar" hidden>Mandar parar otra vez</button>
       </div>
     </div>
 
@@ -422,6 +452,6 @@
   </form>
 </div>
 
-<script type="module" src="js/app.js?v=20261226-1202"></script>
+<script type="module" src="js/app.js?v=20261228-1706"></script>
 </body>
 </html>

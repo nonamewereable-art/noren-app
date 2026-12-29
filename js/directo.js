@@ -7,13 +7,15 @@
 // Dónde funciona: Chrome y Edge (Android, Windows, Mac) y, en iPhone, la app Bluefy.
 // Safari no tiene Web Bluetooth.
 
-import * as w from './whoop5.js?v=20261226-1202';
-import { abrirAlmacen } from './almacen.js?v=20261226-1202';
-import { Historial, recuperar } from './historial.js?v=20261226-1202';
+import * as w from './whoop5.js?v=20261228-1706';
+import { abrirAlmacen } from './almacen.js?v=20261228-1706';
+import { Historial, recuperar } from './historial.js?v=20261228-1706';
+import { resumirMovimiento } from './movimiento.js?v=20261228-1706';
 
 const ENTRE_BAJADAS = 10 * 60e3;          // con la app abierta, cada cuánto se revisa el historial
 const ENTRE_VOLCADOS = 30e3;              // cada cuánto se guarda lo captado en vivo
 const REINTENTOS = [2e3, 5e3, 10e3, 20e3, 30e3];
+const ENTRENAMIENTO_OLVIDADO = 6 * 3600e3;   // un entrenamiento abierto más de esto se termina solo al conectar
 
 const texto = (vista) => new TextDecoder().decode(vista).replace(/\0+$/, '').trim();
 
@@ -46,6 +48,7 @@ export class Directo extends EventTarget {
     d.soloMirar = soloMirar;
     d.almacen = await abrirAlmacen(base);
     d.recuperados = await recuperar(d.almacen).catch(() => 0);
+    d.ent = (await d.almacen.leer('entrenamiento')) || { activo: false, inicio: null, fin: null, arranque: null, paro: null };
     d.almacen.podarCrudo().catch(() => {});
     const elegido = await d.almacen.leer('dispositivo');
     d.e = {
@@ -69,6 +72,8 @@ export class Directo extends EventTarget {
     this.querido = false;           // la persona pidió estar conectada
     this.pedirBajada = null;        // despierta a la vuelta de bajadas
     this.cerrojo = null;            // mantiene la pantalla encendida mientras baja
+    this.ent = { activo: false, inicio: null, fin: null, arranque: null, paro: null };      // entrenamiento en curso o el último
+    this.pausaBajada = false;       // una orden urgente (iniciar o terminar entrenamiento) pide el canal
   }
 
   // ───────────────────── lo mismo que ofrece el puente ─────────────────────
@@ -197,14 +202,16 @@ export class Directo extends EventTarget {
         servicio: await servidor.getPrimaryService(w.SERVICIO),
         almacen: this.almacen,
         avisar: (h) => this._historial(h),
-        debeParar: () => !this.querido || !dispositivo.gatt.connected,
+        debeParar: () => !this.querido || !dispositivo.gatt.connected || this.pausaBajada,
         tiempos: this.tiempos,
         soloMirar: this.soloMirar,
         alEvento: (ev, enVivo) => this._alEvento(ev, enVivo),
+        alCrudoSuelto: (paro) => this._emitir('movimiento', { suelta: true, paro, ts: Date.now() }),
       });
       this.historial = historial;
       const saludo = await historial.preparar();
       if (!this.e.firmware) this.e.firmware = saludo.firmware;
+      historial.entrenando = Boolean(this.ent.activo);      // si hay entrenamiento en curso, la señal en vivo es esperada
     } catch (e) {
       if (!dispositivo.gatt.connected) return;
       const m = mensaje(e);
@@ -216,6 +223,18 @@ export class Directo extends EventTarget {
     }
 
     while (this.historial === historial && dispositivo.gatt.connected && this.querido) {
+      // Durante un entrenamiento no se baja historial: el canal queda libre para «Terminar» y
+      // todo lo grabado se baja de una vez al final. Tampoco mientras una orden urgente lo pide.
+      if (this.ent.activo && !this.pausaBajada && Date.now() - this.ent.inicio > ENTRENAMIENTO_OLVIDADO) {
+        // Quedó abierto de hace muchas horas: se termina solo, para que la pulsera deje de grabar de más.
+        try { await this.terminarEntrenamiento(); } catch { await new Promise((ok) => setTimeout(ok, 5000)); }
+        continue;
+      }
+      if (this.ent.activo || this.pausaBajada) {
+        await new Promise((ok) => { const reloj = setTimeout(ok, 2000); this.pedirBajada = () => { clearTimeout(reloj); ok(); }; });
+        this.pedirBajada = null;
+        continue;
+      }
       this._historial({ ...this.e.historial, fase: 'bajando', registros: 0, avance: null });
       await this._pantallaEncendida(true);
       let resultado;
@@ -277,6 +296,87 @@ export class Directo extends EventTarget {
     const r = await this._orden(w.LEER_ALARMA, (s) => w.leerAlarma(s, casilla), 'La pulsera contestó.');
     const unix = r.ok && r.cuerpo.length >= 6 ? w.u32(r.cuerpo, 2) : null;
     return { ...r, unix: unix || null };
+  }
+
+  // ─────────────────────────── entrenamiento (en pruebas) ──────────────────────────
+  // «Iniciar» le pide a la pulsera que guarde la señal completa de movimiento en su memoria
+  // mientras dure el entrenamiento; «Terminar» la manda a parar, lo comprueba y baja el historial.
+  // Lo que se pidió y lo que contestó queda anotado: nada se da por hecho.
+
+  /** Toma el canal de órdenes aunque haya una bajada en curso (la bajada sigue después). */
+  async _conCanal(accion) {
+    const historial = this.historial;
+    if (!historial || !this.dispositivo || !this.dispositivo.gatt.connected) throw new Error('Conecta la pulsera primero.');
+    this.pausaBajada = true;
+    try {
+      for (let k = 0; k < 90 && historial.enUso && this.historial === historial; k++) await new Promise((ok) => setTimeout(ok, 500));
+      if (this.historial !== historial) throw new Error('Se perdió la conexión con la pulsera.');
+      await this._pantallaEncendida(true);
+      return await accion(historial);
+    } finally {
+      this.pausaBajada = false;
+      await this._pantallaEncendida(false);
+    }
+  }
+
+  async _guardarEntrenamiento(ent) {
+    this.ent = ent;
+    await this.almacen.poner('entrenamiento', ent).catch(() => {});
+    this._emitir('entrenamiento', { entrenamiento: ent });
+    return ent;
+  }
+
+  /** Empieza un entrenamiento. Devuelve su estado: {activo, inicio, arranque: lo que contestó la pulsera}. */
+  async iniciarEntrenamiento(avisar = () => {}) {
+    if (this.ent.activo) throw new Error('Ya hay un entrenamiento en curso.');
+    const arranque = await this._conCanal((h) => h.iniciarEntrenamiento({ avisar }));
+    return this._guardarEntrenamiento({ activo: true, inicio: Date.now(), fin: null, arranque, paro: null });
+  }
+
+  /** Termina el entrenamiento: manda parar, lo comprueba y pide el historial (ahí viene lo grabado). */
+  async terminarEntrenamiento(avisar = () => {}) {
+    const paro = await this._conCanal((h) => h.terminarEntrenamiento({ avisar }));
+    const ent = await this._guardarEntrenamiento({ ...this.ent, activo: false, fin: Date.now(), paro });
+    const lista = (await this.almacen.leer('entrenamientos', [])).concat([{ inicio: ent.inicio, fin: ent.fin, graba: Boolean(ent.arranque && ent.arranque.graba), paro: paro.confirmado }]).slice(-50);
+    await this.almacen.poner('entrenamientos', lista).catch(() => {});
+    this.bajarAhora();
+    return ent;
+  }
+
+  /** Manda parar otra vez (por si un paro quedó sin confirmar) y anota el resultado. */
+  async repetirParo() {
+    const paro = await this._conCanal((h) => h.pararMovimiento());
+    if (!this.ent.activo && this.ent.fin) await this._guardarEntrenamiento({ ...this.ent, paro: { ...this.ent.paro, ...paro } });
+    return paro;
+  }
+
+  // ─────────────────── señal completa de movimiento (en pruebas) ───────────────────
+  // La pulsera manda, mientras se le pide, 100 muestras por segundo del acelerómetro y del
+  // giroscopio. Se guarda tal cual junto al resto del crudo (y de ahí se copia a la nube).
+
+  /**
+   * Captura `segundos` de señal y la manda a parar. Devuelve {respuesta, resumen, paro,
+   * guardado, cortada, error, cuando}; `avisar` recibe el avance. Nada se da por hecho:
+   * `paro.confirmado` solo es true si la señal dejó de llegar. `conSesion` abre antes una
+   * sesión de captura: es el segundo intento, para cuando el envío solo no dio señal.
+   */
+  async capturarMovimiento(segundos = 15, avisar = () => {}, conSesion = false) {
+    const historial = this.historial;
+    if (!historial || !this.dispositivo || !this.dispositivo.gatt.connected) throw new Error('Conecta la pulsera primero.');
+    await this._pantallaEncendida(true);
+    let informe;
+    try { informe = await historial.capturarMovimiento({ segundos, avisar, conSesion }); } finally { await this._pantallaEncendida(false); }
+    const resultado = { respuesta: informe.respuesta, sesion: informe.sesion, conSesion, resumen: resumirMovimiento(informe.tramas), paro: informe.paro,
+      guardado: informe.guardado, cortada: informe.cortada, error: informe.error, cuando: Date.now() };
+    await this.almacen.poner('movimiento', resultado).catch(() => {});
+    return resultado;
+  }
+
+  /** Manda parar otra vez y comprueba que la señal deje de llegar. Devuelve el paro. */
+  async pararMovimiento() {
+    const historial = this.historial;
+    if (!historial || !this.dispositivo || !this.dispositivo.gatt.connected) throw new Error('Conecta la pulsera primero.');
+    return historial.pararMovimiento();
   }
 
   async _pantallaEncendida(si) {

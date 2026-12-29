@@ -209,6 +209,143 @@ async function correr() {
   await d.desconectar();
   d.almacen.cerrar();
 
+  // ── 9. Señal completa de movimiento: captura, paro comprobado y lo que pasa cuando algo sale mal ──
+  // Tiempos cortos para que la prueba no tarde; la simulada manda una trama por segundo.
+  const rapidos = { capturaPrimera: 2500, capturaGracia: 300, capturaSilencio: 1400 };
+  const conSenal = async (opciones) => {
+    await borrarAlmacen(BASE);
+    sim = new BluetoothSimulado({ dias: 0.1 / 24, ahora: reloj, ...opciones });
+    d = await Directo.crear({ bluetooth: sim, base: BASE, tiempos: rapidos });
+  };
+  const tramasDeSenal = async () => (await d.almacen.crudoDespuesDe(0, 1e9))
+    .flatMap((f) => new w.Ensamblador().recibir(new Uint8Array(f.bytes))).filter((x) => x[8] === w.T_CRUDO).length;
+
+  await conSenal({});
+  let sinPulsera = null;
+  try { await d.capturarMovimiento(3); } catch (e) { sinPulsera = e.message; }
+  igual([sinPulsera, sim.ordenesDeMovimiento], ['Conecta la pulsera primero.', []], 'Sin conexión no se pide la señal de movimiento');
+  await d.conectar();
+  await hasta(() => d.e.historial.fase === 'al-dia');
+  const pasos9 = [];
+  let cap = await d.capturarMovimiento(3, (a) => { if (pasos9[pasos9.length - 1] !== a.fase) pasos9.push(a.fase); });
+  igual([cap.respuesta, cap.resumen.segundos >= 2, cap.resumen.muestrasAcel, cap.resumen.muestrasGiro], [w.EXITO, true, cap.resumen.segundos * 100, cap.resumen.segundos * 100],
+    `Captura: la pulsera acepta y llegan ${cap.resumen.segundos} s con 100 muestras por segundo de cada sensor`);
+  anotar(Math.abs(cap.resumen.tamanoMedio - 1) < 0.05 && cap.resumen.giroMaximo > 20, `Lo capturado se lee bien: ${cap.resumen.tamanoMedio.toFixed(2)} g de tamaño medio y giro de hasta ${Math.round(cap.resumen.giroMaximo)} grados por segundo`);
+  igual([cap.paro.confirmado, cap.paro.intentos, sim.movimiento, sim.ordenesDeMovimiento], [true, 1, false, ['enciende', 'para', 'apaga', 'historial-apaga']], 'El paro se manda en orden (cerrar, apagar el envío, apagar el guardado), y queda confirmado a la primera');
+  igual(pasos9, ['pidiendo', 'capturando', 'parando'], 'Avisa de cada paso: pidiendo, capturando y parando');
+  igual([await tramasDeSenal(), (await d.almacen.crudoPendiente()).length, (await d.almacen.leer('movimiento')).resumen.segundos], [cap.resumen.segundos, 0, cap.resumen.segundos],
+    'Lo capturado queda guardado tal cual con el resto del crudo, y la app recuerda la última captura');
+  const antes9 = (await d.almacen.totales()).del_historial;
+  d.bajarAhora();
+  await pausa(500);
+  anotar(await hasta(() => d.e.historial.fase === 'al-dia') && (await d.almacen.totales()).del_historial === antes9, 'El historial se sigue bajando bien después de una captura');
+  const paroDeMas = await d.pararMovimiento();
+  igual([paroDeMas.confirmado, sim.ordenesDeMovimiento.slice(4)], [true, ['para', 'apaga', 'historial-apaga']], '«Mandar parar otra vez» manda el paro y lo confirma aunque no haya señal');
+  await d.desconectar();
+  d.almacen.cerrar();
+
+  // El primer paro se pierde: la app lo nota porque la señal sigue llegando, y lo repite.
+  await conSenal({ ignorarParos: 1 });
+  await d.conectar();
+  await hasta(() => d.e.historial.fase === 'al-dia');
+  cap = await d.capturarMovimiento(2);
+  igual([cap.paro.confirmado, cap.paro.intentos, sim.movimiento, sim.ordenesDeMovimiento], [true, 2, false, ['enciende', 'para', 'apaga', 'historial-apaga', 'para', 'apaga', 'historial-apaga']],
+    'Si el paro se pierde, la app ve que la señal sigue y lo manda otra vez hasta confirmarlo');
+  await d.desconectar();
+  d.almacen.cerrar();
+
+  // La señal no para por más que se le pida: se dice, y la app lo sigue intentando sola.
+  await conSenal({ ignorarParos: 99 });
+  const sueltas = [];
+  d.addEventListener('movimiento', (e) => sueltas.push(e.detail));
+  await d.conectar();
+  await hasta(() => d.e.historial.fase === 'al-dia');
+  cap = await d.capturarMovimiento(2);
+  igual([cap.paro.confirmado, cap.paro.intentos, sim.movimiento], [false, 3, true], 'Si la señal no para, no se da por parada: el paro queda sin confirmar tras tres intentos');
+  sim.ignorarParos = 0;
+  anotar(await hasta(() => sueltas.length > 0, 15000) && sueltas[0].paro.confirmado && !sim.movimiento, 'Al ver llegar señal que nadie pidió, la app la manda a parar sola y avisa');
+  await d.desconectar();
+  d.almacen.cerrar();
+
+  // La pulsera acepta la orden pero no manda nada (como dice noop que pasa sin sesión de captura).
+  await conSenal({ pideSesion: true });
+  await d.conectar();
+  await hasta(() => d.e.historial.fase === 'al-dia');
+  cap = await d.capturarMovimiento(8);
+  igual([cap.respuesta, cap.resumen.segundos, cap.paro.confirmado, sim.ordenesDeMovimiento], [w.EXITO, 0, true, ['enciende', 'para', 'apaga', 'historial-apaga']],
+    'Si la pulsera acepta pero no manda nada, no se queda esperando: lo dice y manda parar de todos modos');
+  igual(await tramasDeSenal(), 0, 'Sin señal no se guarda nada');
+  cap = await d.capturarMovimiento(3, () => {}, true);
+  igual([cap.sesion, cap.resumen.segundos >= 2, cap.paro.confirmado, sim.sesion, sim.movimiento, sim.ordenesDeMovimiento.slice(4)], [w.EXITO, true, true, false, false, ['abre', 'enciende', 'para', 'apaga', 'historial-apaga']],
+    'Segundo intento, abriendo antes una sesión de captura: llega la señal y la sesión queda cerrada');
+  await d.desconectar();
+  d.almacen.cerrar();
+
+  // La pulsera quedó mandando señal de una vez anterior (se perdió el paro y la app se cerró).
+  await conSenal({ encendida: true });
+  sueltas.length = 0;
+  d.addEventListener('movimiento', (e) => sueltas.push(e.detail));
+  await d.conectar();
+  anotar(await hasta(() => sueltas.length > 0, 15000) && sueltas[0].paro.confirmado && !sim.movimiento, 'Si la pulsera quedó mandando señal de antes, la app lo nota al conectar y la apaga sola');
+  anotar(await hasta(() => d.e.historial.fase === 'al-dia') && (await d.almacen.totales()).del_historial > 0, 'Y el historial se baja igual, sin mezclarse con esa señal');
+  await d.desconectar();
+  d.almacen.cerrar();
+
+  // ── 10. Entrenamiento: iniciar, alejarse del teléfono, volver y terminar ──
+  const guardadas = async () => {
+    const tramas = (await d.almacen.crudoDespuesDe(0, 1e9)).flatMap((f) => new w.Ensamblador().recibir(new Uint8Array(f.bytes))).filter(w.esMovimiento);
+    return { vivo: tramas.filter((x) => x[8] === w.T_CRUDO).length, historial: tramas.filter((x) => x[8] === w.T_HISTORIAL).length };
+  };
+  let ahora10 = AHORA;
+  await borrarAlmacen(BASE);
+  sim = new BluetoothSimulado({ dias: 0.1 / 24, ahora: () => ahora10 });
+  d = await Directo.crear({ bluetooth: sim, base: BASE, tiempos: rapidos });
+  let sinPulsera10 = null;
+  try { await d.iniciarEntrenamiento(); } catch (e) { sinPulsera10 = e.message; }
+  igual([sinPulsera10, d.ent.activo], ['Conecta la pulsera primero.', false], 'Sin conexión no se inicia un entrenamiento');
+  await d.conectar();
+  await hasta(() => d.e.historial.fase === 'al-dia');
+  let ent = await d.iniciarEntrenamiento();
+  igual([ent.activo, ent.arranque.aceptadas, ent.arranque.graba, ent.arranque.enVivo > 0, sim.ordenesDeMovimiento], [true, true, true, true, ['abre', 'enciende', 'historial-enciende']],
+    'Iniciar entrenamiento: la pulsera acepta las tres órdenes y se comprueba que está grabando');
+  let repetido = null;
+  try { await d.iniciarEntrenamiento(); } catch (e) { repetido = e.message; }
+  igual(repetido, 'Ya hay un entrenamiento en curso.', 'No se puede iniciar otro mientras hay uno en curso');
+  await pausa(1500);
+  await d.desconectar();                              // se va a correr sin el teléfono
+  d.almacen.cerrar();
+  ahora10 += 600;                                     // diez minutos después
+  d = await Directo.crear({ bluetooth: sim, base: BASE, tiempos: rapidos });      // vuelve a abrir la app
+  igual([d.ent.activo, sim.sesion, sim.alHistorial], [true, true, true], 'La app recuerda el entrenamiento aunque se cierre, y la pulsera sigue grabando sin el teléfono');
+  await d.conectar();
+  await hasta(() => d.e.fase === 'conectado' && d.historial && d.historial.entrenando);
+  await pausa(2500);
+  igual(sim.enviados, 6, 'Mientras dura el entrenamiento no se baja historial: el canal queda libre para terminar');
+  ent = await d.terminarEntrenamiento();
+  igual([ent.activo, ent.paro.confirmado, sim.sesion, sim.alHistorial, sim.movimiento, sim.ordenesDeMovimiento.slice(3)], [false, true, false, false, false, ['para', 'apaga', 'historial-apaga']],
+    'Terminar: manda parar todo y comprueba que la pulsera dejó de grabar');
+  anotar(await hasta(() => d.e.historial.fase === 'al-dia', 20000), 'Al terminar se baja el historial');
+  const g10 = await guardadas();
+  anotar(g10.historial >= 500 && g10.historial <= 600 && g10.vivo >= 3, `Lo grabado durante el entrenamiento llega con el historial (${g10.historial} segundos de señal) y lo que llegó en vivo también se guardó (${g10.vivo})`);
+  igual([(await d.almacen.crudoPendiente()).length, (await d.almacen.leer('entrenamientos')).length], [0, 1], 'No queda nada sin integrar y el entrenamiento queda anotado');
+  await d.desconectar();
+  d.almacen.cerrar();
+
+  // Una pulsera que no admite ninguna de las órdenes: el entrenamiento se anota igual y se dice.
+  await borrarAlmacen(BASE);
+  sim = new BluetoothSimulado({ dias: 0.1 / 24, ahora: reloj });
+  const alComando = sim._alComando.bind(sim);
+  sim._alComando = (trama) => ([81, 105, 106].includes(trama[10]) ? sim._mandar(sim.c.respuesta, w.armarTrama(Uint8Array.of(w.T_RESPUESTA, trama[9], trama[10], trama[9], w.NO_SOPORTADO), false)) : alComando(trama));
+  d = await Directo.crear({ bluetooth: sim, base: BASE, tiempos: rapidos });
+  await d.conectar();
+  await hasta(() => d.e.historial.fase === 'al-dia');
+  ent = await d.iniciarEntrenamiento();
+  igual([ent.activo, ent.arranque.aceptadas, ent.arranque.graba], [true, false, false], 'Si la pulsera no admite las órdenes, el entrenamiento se anota y se dice que no graba la señal completa');
+  ent = await d.terminarEntrenamiento();
+  igual([ent.activo, ent.paro.confirmado], [false, true], 'Y se termina sin problema');
+  await d.desconectar();
+  d.almacen.cerrar();
+
   await borrarAlmacen(BASE);
 }
 

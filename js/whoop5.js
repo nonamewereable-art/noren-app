@@ -7,7 +7,9 @@
 //
 // Solo arma los comandos que hacen falta para LEER el historial: saludo, batería, reloj,
 // rango de datos, pedir historial, abortar, confirmar un tramo ya guardado y poner la hora.
-// Cualquier otro comando (recortar, borrar, reiniciar, firmware, configuración) se rechaza.
+// Aparte hay unas pocas órdenes que sí cambian algo, cada una con su propia función: vibrar,
+// alarma y la señal completa de movimiento. Cualquier otro comando (recortar, borrar,
+// reiniciar, firmware, configuración) se rechaza.
 
 export const SUFIJO = '-cce1-4033-93ce-002d5875f58a';
 export const SERVICIO = 'fd4b0001' + SUFIJO;
@@ -184,6 +186,73 @@ export function leerAlarma(secuencia, casilla) {
 export function quitarAlarma(secuencia, casilla) {
   if (!casillaValida(casilla)) throw new Error('la casilla de alarma va de 1 a 6');
   return comando(secuencia, QUITAR_ALARMA, [2, casilla]);
+}
+
+// ───────── señal completa del acelerómetro y del giroscopio (en pruebas, sin probar en una pulsera real) ─────────
+// La pulsera mide a 100 muestras por segundo pero en el historial solo guarda un resumen. Si se
+// le pide, manda la señal completa en vivo: una trama por segundo (tipo 43, disposición 21) con
+// 100 muestras de cada eje. Formatos leídos en noop, OpenStrap y Dofek
+// (docs/investigacion/whoop-5-protocolo.md, sección 12).
+// Hay tres órdenes: encender o apagar el envío en vivo, y abrir o cerrar una sesión de
+// captura. Las fuentes no coinciden en si la sesión hace falta: noop dice que sin ella la
+// pulsera acepta la orden de envío pero no manda nada; OpenStrap y Dofek mandan solo el envío.
+// Ojo con «abrir sesión» (81): si el paro se pierde, la pulsera sigue capturando hasta un día
+// entero, así que quien la use debe cerrar siempre y comprobar que la señal dejó de llegar.
+// «Guardar al historial» (105) hace que la pulsera escriba la señal en su memoria aunque el
+// teléfono no esté: sale después con el historial. Sigue hasta que se apaga o la pulsera se reinicia.
+// A propósito NO están las del sensor óptico (107, 108), la del giroscopio (150) ni las que
+// dejan ajustes permanentes (153, 154, 119, 120).
+
+export const MOVIMIENTO_EN_VIVO = 106, MOVIMIENTO_AL_HISTORIAL = 105, EMPEZAR_CAPTURA = 81, PARAR_CAPTURA = 82;
+export const DISPOSICION_MOVIMIENTO = 21, LARGO_MOVIMIENTO = 1244;
+const MUESTRAS_POR_TRAMA = 100;
+const ACEL_POR_G = 4096;                    // valor crudo que equivale a 1 g
+const GIRO_A_GRADOS = 2000 / 32768;         // grados por segundo por unidad cruda (convención; nadie la ha medido)
+
+/** Enciende (`true`) o apaga (`false`) el envío en vivo de la señal de movimiento. */
+export function movimientoEnVivo(secuencia, encender) {
+  if (typeof encender !== 'boolean') throw new Error('hay que decir si el envío en vivo se enciende o se apaga');
+  return comando(secuencia, MOVIMIENTO_EN_VIVO, [1, encender ? 1 : 0]);
+}
+
+/** Enciende (`true`) o apaga (`false`) que la pulsera guarde la señal de movimiento en su memoria. */
+export function movimientoAlHistorial(secuencia, encender) {
+  if (typeof encender !== 'boolean') throw new Error('hay que decir si el guardado al historial se enciende o se apaga');
+  return comando(secuencia, MOVIMIENTO_AL_HISTORIAL, [1, encender ? 1 : 0]);
+}
+
+/** Abre una sesión de captura cruda (la forma probada por noop en una pulsera real: sin duración). */
+export function empezarCaptura(secuencia) {
+  return comando(secuencia, EMPEZAR_CAPTURA, [1]);
+}
+
+/** Cierra cualquier sesión de captura cruda que la pulsera tenga abierta. */
+export function pararCaptura(secuencia) {
+  return comando(secuencia, PARAR_CAPTURA, [1]);
+}
+
+/** ¿Es una trama de señal de movimiento? Vale en vivo (tipo 43) y dentro del historial (tipo 47). */
+export function esMovimiento(trama) {
+  return (trama[8] === T_CRUDO || trama[8] === T_HISTORIAL) && trama[9] === DISPOSICION_MOVIMIENTO && trama.length >= LARGO_MOVIMIENTO;
+}
+
+const i16 = (b, i) => { const v = u16(b, i); return v > 32767 ? v - 65536 : v; };
+
+/**
+ * Un segundo de señal de movimiento: acelerómetro en g y giroscopio en grados por segundo.
+ * Cada sensor dice cuántas muestras trae (hasta 100); solo se leen esas.
+ */
+export function leerMovimiento(trama) {
+  const eje = (inicio, cuantas, factor) => { const v = new Float32Array(cuantas); for (let k = 0; k < cuantas; k++) v[k] = i16(trama, inicio + 2 * k) * factor; return v; };
+  const nAcel = Math.min(u16(trama, 24), MUESTRAS_POR_TRAMA), nGiro = Math.min(u16(trama, 630), MUESTRAS_POR_TRAMA);
+  return {
+    enVivo: trama[8] === T_CRUDO,
+    numero: u32(trama, 11),                               // número de registro
+    reloj: u32(trama, 15),                                // segundos Unix, reloj de la pulsera
+    fraccion: u16(trama, 19) / 32768,                     // fracción de segundo en que empieza
+    acel: { n: nAcel, x: eje(28, nAcel, 1 / ACEL_POR_G), y: eje(228, nAcel, 1 / ACEL_POR_G), z: eje(428, nAcel, 1 / ACEL_POR_G) },
+    giro: { n: nGiro, x: eje(640, nGiro, GIRO_A_GRADOS), y: eje(840, nGiro, GIRO_A_GRADOS), z: eje(1040, nGiro, GIRO_A_GRADOS) },
+  };
 }
 
 /** Junta notificaciones en tramas completas y válidas (una trama puede venir partida). */

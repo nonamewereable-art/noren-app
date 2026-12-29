@@ -12,7 +12,7 @@
 // Si la pulsera acepta el pedido pero no manda nada habiendo datos pendientes, el historial
 // está retenido (pasa en firmware reciente sin membresía); entonces solo queda el pulso en vivo.
 
-import * as w from './whoop5.js?v=20261226-1202';
+import * as w from './whoop5.js?v=20261228-1706';
 
 const ESPERA_PRIMER_DATO = 25e3;     // sin que llegue nada tras pedir: retenido
 const ESPERA_SILENCIO = 30e3;        // silencio a media descarga: se corta y se sigue luego
@@ -20,6 +20,23 @@ const DESFASE_RELOJ_MAXIMO = 60;     // s; más que esto y se pone la hora de la
 const RELOJ_MINIMO = 1_577_836_800;  // 2020-01-01: antes de esto el reloj de la pulsera no es válido
 const TRAMOS_POR_TANDA = 30;         // cada cuántos tramos se pasan a los bloques por hora
 const ENTRE_AVISOS = 700;            // ms entre avisos de avance
+// Señal completa de movimiento (en pruebas)
+const CAPTURA_PRIMERA = 6e3;         // si en este tiempo no llega señal, no hay nada que esperar
+const CAPTURA_GRACIA = 2e3;          // tras mandar parar: lo que ya venía en camino
+const CAPTURA_SILENCIO = 10e3;       // tanto tiempo sin señal para dar el paro por confirmado
+const INTENTOS_DE_PARO = 3;
+const PAROS_SOLOS_MAXIMOS = 3;       // por conexión: veces que la app apaga sola una señal que nadie pidió
+const RITMO_GRABANDO = 0.2;          // páginas de memoria por segundo: lo normal es 0.07; grabando la señal, de 0.3 a 1
+const TANDA_EN_VIVO = 30;            // en un entrenamiento, cada cuántas tramas en vivo se guardan
+
+const pausa = (ms) => new Promise((ok) => setTimeout(ok, ms));
+
+/** Varias tramas en un solo bloque de bytes, una tras otra. */
+function juntar(tramas) {
+  const bytes = new Uint8Array(tramas.reduce((n, t) => n + t.length, 0));
+  tramas.reduce((p, t) => { bytes.set(t, p); return p + t.length; }, 0);
+  return bytes;
+}
 
 /** Fila de espera: quien toma aguarda hasta que llegue algo o se acabe el tiempo (null). */
 class Cola {
@@ -71,7 +88,7 @@ export class Historial {
    * `servicio`: el servicio propio de la pulsera, ya obtenido de una conexión abierta.
    * `avisar(estado)`: se llama con el avance. `debeParar()`: true para cortar la bajada.
    */
-  constructor({ servicio, almacen, avisar, debeParar, tiempos = {}, soloMirar = false, alEvento = null }) {
+  constructor({ servicio, almacen, avisar, debeParar, tiempos = {}, soloMirar = false, alEvento = null, alCrudoSuelto = null }) {
     this.servicio = servicio;
     this.almacen = almacen;
     this.avisar = avisar;
@@ -86,6 +103,17 @@ export class Historial {
     this.datos = new Cola();
     this.canales = [];
     this.cortado = false;
+    // señal completa de movimiento
+    this.alCrudoSuelto = alCrudoSuelto;   // (paro): la app apagó sola una señal que nadie pidió
+    this.t = { primera: tiempos.capturaPrimera ?? CAPTURA_PRIMERA, gracia: tiempos.capturaGracia ?? CAPTURA_GRACIA, silencio: tiempos.capturaSilencio ?? CAPTURA_SILENCIO };
+    this.captura = null;             // {tramas}: mientras se captura o se comprueba un paro
+    this.parando = false;
+    this.sueltas = 0;                // tramas de señal que llegaron sin pedirlas
+    this.parosSolos = 0;
+    this.entrenando = false;         // entrenamiento en curso: la señal en vivo es esperada y se guarda
+    this.vivo = [];                  // tramas en vivo del entrenamiento, aún sin guardar
+    this.vivas = 0;
+    this.volcando = false;
   }
 
   // ─────────────────────────────── canal ───────────────────────────────
@@ -120,23 +148,220 @@ export class Historial {
     if (this.enUso) throw new Error('La pulsera está ocupada bajando su historial. Espera a que termine y vuelve a intentar.');
     if (this.cortado || !this.comando) throw new Error('La pulsera no está conectada.');
     this.enUso = true;
-    try {
-      this.respuestas.vaciar();
-      const secuencia = this._siguiente();
-      await this._escribir(armar(secuencia));
-      const fin = performance.now() + espera;
-      let pendiente = false;
-      for (;;) {
-        const resto = fin - performance.now();
-        const r = resto > 0 && !this.cortado ? await this.respuestas.tomar(resto) : null;
-        if (!r) return { resultado: pendiente ? w.PENDIENTE : null, cuerpo: new Uint8Array(0), pendiente };
-        if (r.comando !== numero || r.origen !== secuencia) continue;
-        if (r.resultado === w.PENDIENTE) { pendiente = true; continue; }      // «en curso»: falta la respuesta final
-        return { resultado: r.resultado, cuerpo: r.cuerpo, pendiente };
-      }
-    } finally {
-      this.enUso = false;
+    try { return await this._ordenar(numero, armar, espera); } finally { this.enUso = false; }
+  }
+
+  /** Lo mismo que `ordenar`, sin tomar el canal: para quien ya lo tiene tomado. */
+  async _ordenar(numero, armar, espera = 12e3) {
+    this.respuestas.vaciar();
+    const secuencia = this._siguiente();
+    await this._escribir(armar(secuencia));
+    const fin = performance.now() + espera;
+    let pendiente = false;
+    for (;;) {
+      const resto = fin - performance.now();
+      const r = resto > 0 && !this.cortado ? await this.respuestas.tomar(resto) : null;
+      if (!r) return { resultado: pendiente ? w.PENDIENTE : null, cuerpo: new Uint8Array(0), pendiente };
+      if (r.comando !== numero || r.origen !== secuencia) continue;
+      if (r.resultado === w.PENDIENTE) { pendiente = true; continue; }      // «en curso»: falta la respuesta final
+      return { resultado: r.resultado, cuerpo: r.cuerpo, pendiente };
     }
+  }
+
+  // ─────────────── señal completa de movimiento (en pruebas) ───────────────
+  // La pulsera manda una trama por segundo con 100 muestras de cada eje del acelerómetro y
+  // del giroscopio. Lo delicado es el paro: si se pierde, la pulsera sigue mandando (y gastando
+  // batería y memoria). Por eso el paro se manda siempre, se comprueba y se repite si hace falta.
+
+  _alCrudo(trama) {
+    if (this.captura) { this.captura.tramas.push(trama); return; }
+    if (this.entrenando) {             // lo que llega en vivo durante un entrenamiento se guarda por tandas
+      this.vivo.push(trama);
+      this.vivas++;
+      if (this.vivo.length >= TANDA_EN_VIVO) this._volcarVivo();
+      return;
+    }
+    // Señal que nadie pidió: quedó encendida de una vez anterior. La app la apaga sola.
+    this.sueltas++;
+    if (!this.parando && this.parosSolos < PAROS_SOLOS_MAXIMOS) this._pararSolo();
+  }
+
+  async _volcarVivo() {
+    if (this.volcando || !this.vivo.length) return;
+    this.volcando = true;
+    const lote = this.vivo.splice(0);
+    try { await this._guardarCaptura(lote); } catch { this.vivo.unshift(...lote); } finally { this.volcando = false; }
+  }
+
+  /** Páginas de memoria que la pulsera escribió entre dos lecturas del rango de datos. */
+  _paginasEntre(a, b) {
+    const total = b.paginasTotales || 1;
+    return (((b.paginaEscritura - a.paginaEscritura) % total) + total) % total;
+  }
+
+  /**
+   * Cierra la captura (82), apaga el envío en vivo (106) y el guardado al historial (105), y
+   * comprueba que la señal deje de llegar y que la memoria vuelva a llenarse al ritmo normal.
+   * Si algo sigue, repite. Las tres órdenes son inofensivas aunque no hubiera nada encendido.
+   */
+  async _pararMovimiento() {
+    const paro = { confirmado: false, intentos: 0, respuestas: [], despues: 0, ritmo: null };
+    const c = this.captura;
+    for (let intento = 1; intento <= INTENTOS_DE_PARO && !this.cortado; intento++) {
+      paro.intentos = intento;
+      const a = await this._ordenar(w.PARAR_CAPTURA, (s) => w.pararCaptura(s), 5e3);
+      await pausa(300);                                    // nunca dos órdenes pegadas
+      const b = await this._ordenar(w.MOVIMIENTO_EN_VIVO, (s) => w.movimientoEnVivo(s, false), 5e3);
+      await pausa(300);
+      const d = await this._ordenar(w.MOVIMIENTO_AL_HISTORIAL, (s) => w.movimientoAlHistorial(s, false), 5e3);
+      paro.respuestas.push([a.resultado, b.resultado, d.resultado]);
+      await pausa(this.t.gracia);
+      const p0 = await this._rango(), t0 = performance.now();
+      const antes = c.tramas.length;
+      await pausa(this.t.silencio);
+      const llegaron = c.tramas.length - antes;
+      const p1 = await this._rango();
+      paro.ritmo = p0 && p1 ? this._paginasEntre(p0, p1) / ((performance.now() - t0) / 1000) : null;
+      paro.despues += llegaron;
+      if (!llegaron && !(paro.ritmo >= RITMO_GRABANDO)) { paro.confirmado = !this.cortado; break; }
+    }
+    return paro;
+  }
+
+  /**
+   * Empieza un entrenamiento: le pide a la pulsera que guarde la señal completa de movimiento
+   * mientras dure. Abre una sesión de captura (81), enciende el envío en vivo (106) y el
+   * guardado al historial (105). No se da por hecho que grabe: se mira si llega señal en vivo y
+   * si la memoria se llena más rápido. Devuelve {respuestas, aceptadas, enVivo, ritmo, graba, error}.
+   */
+  async iniciarEntrenamiento({ avisar = () => {} } = {}) {
+    if (this.enUso) throw new Error('La pulsera está ocupada. Espera un momento y vuelve a intentar.');
+    if (this.cortado || !this.comando) throw new Error('La pulsera no está conectada.');
+    this.enUso = true;
+    const captura = { tramas: [] };
+    this.captura = captura;
+    const info = { respuestas: { sesion: null, vivo: null, historial: null }, aceptadas: false, enVivo: 0, ritmo: null, graba: false, error: null };
+    try {
+      avisar({ fase: 'pidiendo' });
+      const p0 = await this._rango(), t0 = performance.now();
+      info.respuestas.sesion = (await this._ordenar(w.EMPEZAR_CAPTURA, (s) => w.empezarCaptura(s), 8e3)).resultado;
+      await pausa(300);
+      info.respuestas.vivo = (await this._ordenar(w.MOVIMIENTO_EN_VIVO, (s) => w.movimientoEnVivo(s, true), 8e3)).resultado;
+      await pausa(300);
+      info.respuestas.historial = (await this._ordenar(w.MOVIMIENTO_AL_HISTORIAL, (s) => w.movimientoAlHistorial(s, true), 8e3)).resultado;
+      avisar({ fase: 'comprobando' });
+      await pausa(this.t.gracia + this.t.silencio);
+      const p1 = await this._rango();
+      info.enVivo = captura.tramas.length;
+      info.ritmo = p0 && p1 ? this._paginasEntre(p0, p1) / ((performance.now() - t0) / 1000) : null;
+      info.graba = info.enVivo > 0 || info.ritmo >= RITMO_GRABANDO;
+    } catch (e) {
+      info.error = e && e.message ? e.message : String(e);
+    }
+    info.aceptadas = Object.values(info.respuestas).some((r) => r === w.EXITO || r === w.PENDIENTE);
+    try { await this._guardarCaptura(captura.tramas); } catch { /* lo que llegó en la comprobación no era lo importante */ }
+    this.captura = null;
+    this.entrenando = !this.cortado;
+    this.enUso = false;
+    return info;
+  }
+
+  /** Termina el entrenamiento: manda parar todo, lo comprueba y guarda lo que quedaba en vivo. */
+  async terminarEntrenamiento({ avisar = () => {} } = {}) {
+    if (this.enUso) throw new Error('La pulsera está ocupada. Espera un momento y vuelve a intentar.');
+    if (this.cortado || !this.comando) throw new Error('La pulsera no está conectada.');
+    this.enUso = true;
+    this.entrenando = false;
+    const captura = { tramas: this.vivo.splice(0) };
+    this.captura = captura;
+    let paro;
+    try {
+      avisar({ fase: 'parando' });
+      paro = await this._pararMovimiento();
+    } catch (e) {
+      paro = { confirmado: false, intentos: 0, respuestas: [], despues: 0, ritmo: null, error: e && e.message ? e.message : String(e) };
+    }
+    try { await this._guardarCaptura(captura.tramas); } catch { /* lo del historial es la copia principal */ }
+    this.captura = null;
+    this.enUso = false;
+    return { ...paro, enVivo: this.vivas };
+  }
+
+  /** Guarda lo capturado tal cual, junto al resto del crudo (de ahí se copia a la nube). */
+  async _guardarCaptura(tramas) {
+    if (!tramas.length) return null;
+    const bytes = juntar(tramas);
+    const relojes = tramas.filter(w.esMovimiento).map((t) => w.u32(t, 15));
+    const clave = await this.almacen.anotarCrudo(bytes.buffer, relojes.length ? Math.min(...relojes) : null, relojes.length ? Math.max(...relojes) : null);
+    await this.almacen.integrar([], [], [clave]);          // no trae registros por segundo: solo queda atendido
+    return { clave, bytes: bytes.length };
+  }
+
+  /**
+   * Pide la señal completa durante `segundos`, la guarda y la manda a parar.
+   * Devuelve {respuesta, sesion, tramas, paro, guardado, cortada, error}. `respuesta` es lo que
+   * contestó la pulsera a la orden de encender (null = no contestó).
+   * `conSesion`: abre antes una sesión de captura (81). Solo si el envío solo no dio señal.
+   */
+  async capturarMovimiento({ segundos = 15, avisar = () => {}, conSesion = false } = {}) {
+    if (this.enUso) throw new Error('La pulsera está ocupada bajando su historial. Espera a que termine y vuelve a intentar.');
+    if (this.cortado || !this.comando) throw new Error('La pulsera no está conectada.');
+    if (!(segundos >= 1 && segundos <= 60)) throw new Error('La captura dura de 1 a 60 segundos.');
+    this.enUso = true;
+    const captura = { tramas: [] };
+    const informe = { respuesta: null, sesion: null, conSesion, tramas: captura.tramas, paro: null, guardado: null, cortada: false, error: null };
+    this.captura = captura;
+    try {
+      avisar({ fase: 'pidiendo' });
+      if (conSesion) {
+        informe.sesion = (await this._ordenar(w.EMPEZAR_CAPTURA, (s) => w.empezarCaptura(s), 8e3)).resultado;
+        await pausa(300);
+      }
+      const r = await this._ordenar(w.MOVIMIENTO_EN_VIVO, (s) => w.movimientoEnVivo(s, true), 8e3);
+      informe.respuesta = r.resultado;
+      const inicio = performance.now(), fin = inicio + segundos * 1000;
+      while (performance.now() < fin && !this.cortado) {
+        if (!captura.tramas.length && performance.now() - inicio > this.t.primera) break;      // no manda nada
+        avisar({ fase: 'capturando', tramas: captura.tramas.length, resto: Math.ceil((fin - performance.now()) / 1000) });
+        await pausa(250);
+      }
+    } catch (e) {
+      informe.error = e && e.message ? e.message : String(e);
+    }
+    // Pase lo que pase se manda parar: si la orden de encender llegó pero su respuesta se
+    // perdió, la señal está corriendo aunque aquí no se sepa.
+    try {
+      avisar({ fase: 'parando', tramas: captura.tramas.length });
+      informe.paro = await this._pararMovimiento();
+    } catch (e) {
+      informe.paro = { confirmado: false, intentos: 0, respuestas: [], despues: 0 };
+      informe.error = informe.error || (e && e.message ? e.message : String(e));
+    }
+    informe.cortada = this.cortado;
+    try { informe.guardado = await this._guardarCaptura(captura.tramas); } catch { informe.guardado = null; }
+    this.captura = null;
+    this.enUso = false;
+    return informe;
+  }
+
+  /** Manda parar otra vez y comprueba el silencio. Para cuando un paro quedó sin confirmar. */
+  async pararMovimiento() {
+    if (this.enUso) throw new Error('La pulsera está ocupada. Espera un momento y vuelve a intentar.');
+    if (this.cortado || !this.comando) throw new Error('La pulsera no está conectada.');
+    this.enUso = true;
+    this.captura = { tramas: [] };
+    try { return await this._pararMovimiento(); } finally { this.captura = null; this.enUso = false; }
+  }
+
+  async _pararSolo() {
+    this.parando = true;
+    this.parosSolos++;
+    try {
+      while (this.enUso && !this.cortado) await pausa(1000);       // primero termina la bajada o la orden en curso
+      if (this.cortado) return;
+      const paro = await this.pararMovimiento();
+      if (this.alCrudoSuelto) this.alCrudoSuelto({ ...paro, sueltas: this.sueltas });
+    } catch { /* se vuelve a intentar con la siguiente trama que nadie pidió */ } finally { this.parando = false; }
   }
 
   async _rango() {
@@ -148,6 +373,7 @@ export class Historial {
   /** Avisa que la conexión se cayó: quien esté esperando datos deja de esperar. */
   cortar() {
     this.cortado = true;
+    if (this.vivo.length) this._guardarCaptura(this.vivo.splice(0)).catch(() => {});      // lo que llegó en vivo y no se había guardado
     this.respuestas.poner(null);
     this.datos.poner(null);
   }
@@ -164,6 +390,7 @@ export class Historial {
         const v = e.target.value;
         for (const trama of ensamblador.recibir(new Uint8Array(v.buffer.slice(v.byteOffset, v.byteOffset + v.byteLength)))) {
           if (trama[8] === w.T_RESPUESTA) this.respuestas.poner(w.leerRespuesta(trama));
+          else if (trama[8] === w.T_CRUDO) this._alCrudo(trama);         // señal en vivo: no es parte del historial
           else if (uuid === w.C_DATOS) this.datos.poner(trama);
           else if (trama[8] === w.T_EVENTO) {                        // evento en vivo
             const { eventos } = decodificar([trama]);
@@ -203,8 +430,7 @@ export class Historial {
   /** Guarda un tramo tal cual (a salvo antes de confirmar) y lo suma a la tanda por integrar. */
   async _guardarTramo(tramo, tanda, resultado) {
     if (!tramo.length) return;
-    const bytes = new Uint8Array(tramo.reduce((n, t) => n + t.length, 0));
-    tramo.reduce((p, t) => { bytes.set(t, p); return p + t.length; }, 0);
+    const bytes = juntar(tramo);
     const { registros, eventos } = decodificar(tramo);
     const t0 = registros.length ? registros[0].reloj : null;
     const t1 = registros.length ? registros[registros.length - 1].reloj : null;

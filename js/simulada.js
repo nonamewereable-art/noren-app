@@ -4,7 +4,7 @@
 //
 // Se usa en las pruebas (pruebas/prueba-directo.html) y en el modo demostración (?demo=1).
 
-import * as w from './whoop5.js?v=20261226-1202';
+import * as w from './whoop5.js?v=20261228-1706';
 
 const ORIGEN = 1_700_000_000;        // de aquí se cuentan las «páginas» de la memoria
 const PAGINAS = 131072;
@@ -101,6 +101,25 @@ function tramaMeta(clase, reloj, cuenta = 0, pagina = 0) {
   return w.armarTrama(cuerpo, false);
 }
 
+/** Un segundo de señal de movimiento (disposición 21): gravedad más un vaivén suave, inventados. */
+function tramaMovimiento(t, numero, tipo = w.T_CRUDO) {
+  const cuerpo = new Uint8Array(w.LARGO_MOVIMIENTO - 12);
+  const v = new DataView(cuerpo.buffer);
+  cuerpo[0] = tipo; cuerpo[1] = w.DISPOSICION_MOVIMIENTO; cuerpo[2] = 0x80;
+  v.setUint32(11 - 8, numero, true);
+  v.setUint32(15 - 8, t, true);
+  v.setUint16(22 - 8, 100, true); v.setUint16(24 - 8, 100, true); cuerpo[26 - 8] = 3;
+  v.setUint16(628 - 8, 100, true); v.setUint16(630 - 8, 100, true); cuerpo[632 - 8] = 5;
+  for (let k = 0; k < 100; k++) {
+    const fase = 2 * Math.PI * 1.2 * (numero + k / 100);
+    const acel = [0.2 + 0.05 * Math.sin(fase), 0.95 + 0.04 * Math.sin(2 * fase), 0.24];
+    const giro = [30 * Math.cos(fase), 4 * Math.sin(fase), 0];
+    acel.forEach((g, eje) => v.setInt16(28 - 8 + 200 * eje + 2 * k, Math.round(g * 4096), true));
+    giro.forEach((gs, eje) => v.setInt16(640 - 8 + 200 * eje + 2 * k, Math.round(gs * 32768 / 2000), true));
+  }
+  return w.armarTrama(cuerpo, false);
+}
+
 function tramaEvento(id, t, datos = []) {
   const cuerpo = new Uint8Array(12 + datos.length);
   const v = new DataView(cuerpo.buffer);
@@ -134,10 +153,23 @@ class Caracteristica extends EventTarget {
  *   retener: acepta el pedido de historial pero no entrega nada (firmware con candado).
  *   cortarEn: se desconecta sola tras mandar ese número de tramos (para probar caídas).
  *   ahora: reloj de la simulación (segundos Unix); por defecto, el real.
+ *   senal: si manda la señal de movimiento cuando se le pide (false: acepta la orden y no manda nada).
+ *   ignorarParos: cuántas órdenes de apagar la señal deja pasar sin hacer caso (como un paro perdido).
+ *   encendida: arranca mandando señal sin que nadie la pida (quedó encendida de antes).
+ *   pideSesion: solo manda la señal si antes se le abrió una sesión de captura.
  */
 export class BluetoothSimulado {
-  constructor({ dias = 3, porTramo = 60, pedazo = 100, recordar = null, retener = false, cortarEn = 0, ahora = () => Math.floor(Date.now() / 1000) } = {}) {
-    Object.assign(this, { porTramo, pedazo, recordar, retener, cortarEn, ahora });
+  constructor({ dias = 3, porTramo = 60, pedazo = 100, recordar = null, retener = false, cortarEn = 0, ahora = () => Math.floor(Date.now() / 1000),
+    senal = true, ignorarParos = 0, encendida = false, pideSesion = false } = {}) {
+    Object.assign(this, { porTramo, pedazo, recordar, retener, cortarEn, ahora, senal, ignorarParos, pideSesion });
+    this.sesion = false;           // hay una sesión de captura abierta
+    this.alHistorial = false;      // está guardando la señal de movimiento en su memoria
+    this.grabado = [];             // tramos [desde, hasta) en que grabó la señal en su memoria
+    this.paginasExtra = 0;         // páginas de memoria de más que lleva escritas por grabar la señal
+    this.relojGraba = setInterval(() => { if (this.sesion || this.alHistorial) this.paginasExtra++; }, 1000);
+    this.movimiento = encendida;   // está mandando la señal de movimiento
+    this.registroMov = 0;
+    this.ordenesDeMovimiento = []; // en el orden en que llegaron: 'abre', 'enciende', 'historial-enciende', 'para', 'apaga', 'historial-apaga'
     const guardado = recordar ? JSON.parse(localStorage.getItem(recordar) || 'null') : null;
     this.recorte = guardado ? guardado.recorte : ahora() - dias * 86400;   // primer segundo aún no entregado
     this.pasos = guardado ? guardado.pasos : 0;
@@ -209,6 +241,7 @@ export class BluetoothSimulado {
   async requestDevice() { return this.aparato; }
 
   _latir() {
+    if (this.movimiento && this.senal && (this.sesion || !this.pideSesion)) this._mandar(this.c.datos, tramaMovimiento(this.ahora(), this.registroMov++));
     const f = fisiologia(this.ahora());
     if (!f) return;                                                    // sin puesta no manda pulso
     const b = new Uint8Array(2 + 2 * f.rr.length);
@@ -226,6 +259,14 @@ export class BluetoothSimulado {
   _recordar() {
     if (this.recordar) localStorage.setItem(this.recordar, JSON.stringify({ recorte: this.recorte, pasos: this.pasos, alarmas: [...this.alarmas] }));
   }
+
+  /** Abre o cierra el tramo en que la señal de movimiento se guarda en la memoria. */
+  _grabar() {
+    const graba = this.sesion || this.alHistorial, abierto = this.grabado.length && this.grabado[this.grabado.length - 1][1] == null;
+    if (graba && !abierto) this.grabado.push([this.ahora(), null]);
+    else if (!graba && abierto) this.grabado[this.grabado.length - 1][1] = this.ahora();
+  }
+  _grababa(t) { return this.grabado.some(([a, b]) => t >= a && (b == null || t < b)); }
 
   /** Manda un evento en vivo si hay conexión; si no, lo guarda para la siguiente bajada. */
   _avisar(id, t, datos = []) {
@@ -261,7 +302,7 @@ export class BluetoothSimulado {
     } else if (comando === w.RANGO) {
       const carga = new Uint8Array(65);
       const v = new DataView(carga.buffer);
-      v.setUint32(5, this._pagina(this.recorte), true); v.setUint32(9, this._pagina(this.ahora()), true);
+      v.setUint32(5, this._pagina(this.recorte), true); v.setUint32(9, (this._pagina(this.ahora()) + this.paginasExtra) % PAGINAS, true);
       v.setUint32(13, this._pagina(this.recorte), true); v.setUint32(17, 16, true); v.setUint32(21, PAGINAS, true);
       v.setUint32(41, this.recorte, true); v.setUint32(57, this.ahora(), true);
       responder(w.EXITO, carga);
@@ -317,6 +358,31 @@ export class BluetoothSimulado {
       if (trama[11] !== 2 || trama[12] < 1 || trama[12] > w.CASILLAS_DE_ALARMA) { responder(w.FALLA, Uint8Array.of(2)); return; }
       if (this.alarmas.delete(trama[12])) { this._recordar(); this._avisar(w.EV_ALARMA_QUITADA, this.ahora()); }
       responder(w.EXITO, Uint8Array.of(2));
+    } else if (comando === w.MOVIMIENTO_EN_VIVO) {
+      // [11] revisión 1, [12] 1 enciende / 0 apaga
+      if (trama[11] !== 1 || trama[12] > 1) { responder(w.FALLA); return; }
+      this.ordenesDeMovimiento.push(trama[12] ? 'enciende' : 'apaga');
+      if (trama[12]) this.movimiento = true;
+      else if (this.ignorarParos > 0) this.ignorarParos--;             // como si el paro se hubiera perdido
+      else this.movimiento = false;
+      responder(w.EXITO, Uint8Array.of(1));
+    } else if (comando === w.EMPEZAR_CAPTURA) {
+      if (trama[11] !== 1) { responder(w.FALLA); return; }
+      this.ordenesDeMovimiento.push('abre');
+      this.sesion = true;
+      this._grabar();
+      responder(w.EXITO, Uint8Array.of(1));
+    } else if (comando === w.MOVIMIENTO_AL_HISTORIAL) {
+      if (trama[11] !== 1 || trama[12] > 1) { responder(w.FALLA); return; }
+      this.ordenesDeMovimiento.push(trama[12] ? 'historial-enciende' : 'historial-apaga');
+      this.alHistorial = trama[12] === 1;
+      this._grabar();
+      responder(w.EXITO, Uint8Array.of(1));
+    } else if (comando === w.PARAR_CAPTURA) {
+      this.ordenesDeMovimiento.push('para');
+      this.sesion = false;
+      this._grabar();
+      responder(w.EXITO, Uint8Array.of(1));
     } else responder(w.NO_SOPORTADO);
   }
 
@@ -335,6 +401,7 @@ export class BluetoothSimulado {
       if (!f) { pasos = 0; continue; }                                 // al volver a ponérsela, el contador arranca de cero
       pasos += f.pasos;
       this._mandar(this.c.datos, tramaRegistro(t, f, pasos));
+      if (this._grababa(t)) this._mandar(this.c.datos, tramaMovimiento(t, t, w.T_HISTORIAL));      // la señal guardada sale con el historial
       cuenta++;
     }
     const fin_ = tramaMeta(w.META_FIN, hasta, cuenta, this._pagina(hasta));
